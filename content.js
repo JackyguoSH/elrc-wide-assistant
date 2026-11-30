@@ -1,9 +1,106 @@
 (() => {
-  const defaults = { wide: true, watermark: true, panels: true, autoHideHeader: false };
+  const defaults = { wide: true, watermark: true, panels: true, autoHideHeader: false, captionBackgroundOpacity: 72 };
   let current = defaults;
   let webFullscreen;
+  let storageDisconnected = false;
+  const subtitleFiles = new Map();
+
+  function extractVtt(value) {
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text.startsWith('V0VCVlRU')) {
+        return new TextDecoder().decode(Uint8Array.from(atob(text), byte => byte.charCodeAt(0)));
+      }
+      if (/^["{\[]/.test(text)) {
+        try { return extractVtt(JSON.parse(text)); } catch {}
+      }
+      return text.includes('-->') ? text : '';
+    }
+    if (!value || typeof value !== 'object') return '';
+    for (const field of Object.values(value)) {
+      const text = extractVtt(field);
+      if (text) return text;
+    }
+    return '';
+  }
+
+  function parseSubtitleFile(raw) {
+    const text = extractVtt(raw);
+    const seconds = value => value.replace(',', '.').split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+    const entities = {'&amp;': '&', '&lt;': '<', '&gt;': '>', '&nbsp;': '\u00a0', '&lrm;': '\u200e', '&rlm;': '\u200f'};
+    return text.split(/\r?\n[\t ]*\r?\n/).flatMap(block => {
+      const lines = block.split(/\r?\n/);
+      const index = lines.findIndex(line => line.includes('-->'));
+      const timing = lines[index]?.match(/^\s*((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}[.,]\d{3})/);
+      if (!timing) return [];
+      const caption = lines.slice(index + 1).join('\n')
+        .replace(/<(?:\/?(?:b|i|u|c|v|lang|ruby|rt)(?:\.[^\s<>]+)*(?:[ \t]+[^<>]*)?|(?:\d+:)?\d{2}:\d{2}\.\d{3})>/g, '')
+        .replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, value => entities[value]).trim();
+      return caption ? [{start: seconds(timing[1]), end: seconds(timing[2]), caption}] : [];
+    }).sort((a, b) => a.start - b.start);
+  }
+
+  document.addEventListener('elrc-subtitle-response', event => {
+    if (typeof event.detail !== 'string') return;
+    try {
+      const {page, language, body} = JSON.parse(event.detail);
+      if (page !== location.href || !['source', 'english'].includes(language)) return;
+      const cues = parseSubtitleFile(body);
+      subtitleFiles.set(language, {page, cues});
+    } catch {
+      // The native overlay is still available for responses without recognized timed captions.
+    }
+  });
+  document.dispatchEvent(new CustomEvent('elrc-request-subtitle-responses'));
+
+  function captionAt(cues, time) {
+    let first = 0;
+    let last = cues.length;
+    while (first < last) {
+      const mid = (first + last) >>> 1;
+      if (cues[mid].start <= time) first = mid + 1;
+      else last = mid;
+    }
+    const cue = cues[first - 1];
+    return cue && time < cue.end ? cue.caption : '';
+  }
+
+  function checkStorageError(error) {
+    if (!error) return true;
+    if (!/extension context invalidated/i.test(error.message)) throw error;
+    storageDisconnected = true;
+    return false;
+  }
+
+  function withLocalStorage(action) {
+    if (storageDisconnected) return;
+    try {
+      const storage = chrome.storage?.local;
+      if (storage) action(storage);
+    } catch (error) {
+      checkStorageError(error);
+    }
+  }
+
+  function readStorage(key, callback) {
+    withLocalStorage(storage => storage.get(key, data => {
+      if (checkStorageError(chrome.runtime?.lastError)) callback(data);
+    }));
+  }
+
+  function writeStorage(data) {
+    withLocalStorage(storage => storage.set(data, () => checkStorageError(chrome.runtime?.lastError)));
+  }
+
+  function setCaptionBackgroundOpacity(value) {
+    const opacity = Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : defaults.captionBackgroundOpacity;
+    current.captionBackgroundOpacity = opacity;
+    document.documentElement?.style.setProperty('--elrc-caption-background-opacity', `${opacity}%`);
+  }
+
   function apply(settings) {
     current = { ...defaults, ...settings };
+    setCaptionBackgroundOpacity(current.captionBackgroundOpacity);
     if (!current.wide) webFullscreen?.close();
     const root = document.documentElement;
     if (!root) return;
@@ -13,25 +110,31 @@
     window.dispatchEvent(new Event('resize'));
     if (document.body) installButton();
   }
-  let allowPlayerPlayback = () => {};
-  function preventUnrequestedPlayback() {
-    const playingByRequest = new WeakSet();
-    let requestedPlayer;
-    let requestExpires = 0;
+  const playbackIntent = new WeakMap();
+  function setPlaybackIntent(player, playing) {
+    playbackIntent.set(player, {page: location.href, playing});
+  }
 
-    function allowPlayback(player) {
-      requestedPlayer = player;
-      requestExpires = performance.now() + 1500;
-    }
-    allowPlayerPlayback = allowPlayback;
+  function playbackRequested(player) {
+    const intent = playbackIntent.get(player);
+    return intent?.page === location.href && intent.playing;
+  }
+
+  function hasPlayingFeed(player) {
+    return [...player.querySelectorAll(recordingSelector)].some(video => !video.paused && !video.ended);
+  }
+
+  function preventUnrequestedPlayback() {
     document.addEventListener('click', event => {
       if (!event.isTrusted || !(event.target instanceof Element)) return;
       const player = event.target.closest('.multi_view_player_container');
       if (!player || event.target.closest('.elrc-focus-float')) return;
       const control = event.target.closest('.tool_bar > span');
-      const isPlaybackToggle = control?.nextElementSibling?.matches('.multi_view_player_time');
-      if (isPlaybackToggle || event.target.closest('.elrc-play-toggle') ||
-          event.target.closest('.player_group .video_container')) allowPlayback(player);
+      const nativeToggle = control?.nextElementSibling?.matches('.multi_view_player_time');
+      const videoSurface = event.target.closest('.player_group .video_container');
+      if (nativeToggle || videoSurface && !playbackToggles.has(player)) {
+        setPlaybackIntent(player, !hasPlayingFeed(player));
+      }
     }, true);
     document.addEventListener('keydown', event => {
       if (!event.isTrusted || event.repeat || event.altKey || event.metaKey || event.ctrlKey ||
@@ -39,41 +142,76 @@
       if (event.target instanceof Element &&
           event.target.closest('button, input, select, textarea, a, [contenteditable], [role="button"]')) return;
       const player = document.querySelector('.review_student .multi_view_player_container');
-      if (player) allowPlayback(player);
+      if (player && !playbackToggles.has(player)) setPlaybackIntent(player, !hasPlayingFeed(player));
     }, true);
-    document.addEventListener('visibilitychange', () => { requestExpires = 0; }, true);
-    window.addEventListener('blur', () => { requestExpires = 0; });
     document.addEventListener('play', event => {
       const video = event.target;
-      if (!(video instanceof HTMLVideoElement)) return;
+      if (!(video instanceof HTMLVideoElement) || !video.matches(recordingSelector)) return;
       const player = video.closest('.review_student .multi_view_player_container');
-      if (!player || !video.closest('.player_group')) return;
-      // Additional feeds can join a recording that is already playing by request.
-      const continuing = [...player.querySelectorAll('.player_group video')].some(other =>
-        other !== video && playingByRequest.has(other) && !other.paused && !other.ended);
-      if (continuing || (player === requestedPlayer && performance.now() <= requestExpires && !document.hidden)) {
-        playingByRequest.add(video);
-      } else {
+      if (!player) return;
+      // Seeking and buffering can pause every feed without ending the user's playback request.
+      if (!playbackRequested(player)) {
+        event.stopImmediatePropagation();
         video.pause();
       }
     }, true);
-    document.addEventListener('pause', event => playingByRequest.delete(event.target), true);
-    document.addEventListener('ended', event => playingByRequest.delete(event.target), true);
   }
   preventUnrequestedPlayback();
 
   const recordingSelector = '.player_group .player_item video';
   const playbackToggles = new WeakMap();
+  const playbackPositions = new WeakMap();
   let cancelResume = () => {};
+
+  function recordingClock(feeds) {
+    return feeds.find(video => video.readyState && !video.muted) || feeds.find(video => video.readyState);
+  }
+
+  function playbackClock(player, feeds) {
+    const intent = playbackIntent.get(player);
+    if (!playbackRequested(player)) return recordingClock(feeds);
+    const playing = feeds.filter(video => !video.paused && !video.ended);
+    const now = performance.now();
+    if (!playing.includes(intent.clock)) {
+      intent.clock = recordingClock(playing.filter(video => video.readyState >= 3)) || recordingClock(playing);
+    } else if (intent.clock === intent.observedClock && intent.clock.currentTime === intent.observedTime &&
+        now - intent.advancedAt >= 800) {
+      const advancing = playing.filter(video => video.readyState >= 3 && !video.seeking &&
+        video.currentTime > intent.clock.currentTime + 0.5);
+      intent.clock = recordingClock(advancing) || intent.clock;
+    }
+    if (intent.clock && (intent.observedClock !== intent.clock || intent.observedTime !== intent.clock.currentTime)) {
+      intent.observedClock = intent.clock;
+      intent.observedTime = intent.clock.currentTime;
+      intent.advancedAt = now;
+    }
+    return intent.clock || recordingClock(feeds);
+  }
+
+  function positionFeeds(feeds, time, tolerance = 0.001) {
+    for (const video of feeds) {
+      if (!Number.isFinite(video.duration) || video.duration <= 0) continue;
+      const target = Math.max(0, Math.min(video.duration, time));
+      if (Math.abs(video.currentTime - target) <= tolerance) continue;
+      video.currentTime = target;
+      if (Math.abs(video.currentTime - target) > tolerance) {
+        video.dispatchEvent(new CustomEvent('elrc-set-recording-time', {bubbles: true, detail: target}));
+      }
+    }
+  }
 
   function seekRecording(player, time) {
     if (!Number.isFinite(time)) return;
     cancelResume();
-    for (const video of player.querySelectorAll(recordingSelector)) {
-      if (!Number.isFinite(video.duration) || video.duration <= 0) continue;
-      const target = Math.max(0, Math.min(video.duration, time));
-      if (Math.abs(video.currentTime - target) > 0.001) video.currentTime = target;
+    if (current.wide) player.dataset.elrcTimeline = location.href;
+    const feeds = [...player.querySelectorAll(recordingSelector)];
+    const intent = playbackIntent.get(player);
+    if (intent?.page === location.href) {
+      intent.observedClock = undefined;
+      intent.lastSyncTime = undefined;
     }
+    playbackPositions.set(player, {page: location.href, time, paused: feeds.every(video => video.paused || video.ended)});
+    positionFeeds(feeds, time);
   }
 
   function installPlaybackKeys() {
@@ -86,7 +224,7 @@
     function seek(player, delta) {
       const videos = [...player.querySelectorAll(recordingSelector)]
         .filter(video => Number.isFinite(video.duration) && video.duration > 0);
-      const clock = videos.find(video => !video.paused && !video.ended) || videos[0];
+      const clock = playbackClock(player, videos) || videos[0];
       if (!clock) return;
       const url = location.href;
       const base = pendingSeek?.player === player && pendingSeek.url === url
@@ -149,7 +287,8 @@
       const space = event.key === ' ' || event.code === 'Space';
       if (!space && !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target && (target.isContentEditable || target.closest(
+      const seekingControl = target?.matches('.elrc-playback-controls .elrc-seek');
+      if (!seekingControl && target && (target.isContentEditable || target.closest(
         'input, select, textarea, [role="textbox"], [role="slider"], .elrc-float-handle, .elrc-float-resize, .elrc-popover, .elrc-playback-menu'
       ))) return;
       const player = document.querySelector('.review_student .multi_view_player_container');
@@ -169,7 +308,7 @@
         if (!event.repeat && !rightHold) startRight(player);
       } else {
         leftHandled = true;
-        seek(player, -10);
+        if (!event.repeat) seek(player, -10);
       }
     }, true);
     window.addEventListener('keyup', event => {
@@ -185,7 +324,11 @@
         leftHandled = false;
       }
     }, true);
-    window.addEventListener('blur', () => { spaceHandled = false; finishRight(false); });
+    window.addEventListener('blur', () => {
+      spaceHandled = false;
+      leftHandled = false;
+      finishRight(false);
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) finishRight(false);
     });
@@ -243,7 +386,7 @@
         savedTime = 0;
         restoring = true;
         restored = new WeakSet();
-        chrome.storage.local.get(key, data => {
+        readStorage(key, data => {
           if (run !== generation || !restoring) return;
           savedTime = Number(resumeRecord(data[key]).position) || 0;
           if (savedTime <= 10 || resumeRecord(data[key]).completed) cancelResume();
@@ -260,7 +403,7 @@
           cancelResume();
         });
         const save = (force = false) => {
-          if (!video.isConnected || videos()[0] !== video || keyForPage() !== currentKey ||
+          if (!video.isConnected || recordingClock(videos()) !== video || keyForPage() !== currentKey ||
               !Number.isFinite(video.duration) || video.duration <= 0) return;
           if (restoring && !restored.has(video)) return;
           const now = Date.now();
@@ -269,7 +412,7 @@
           if (!watchedInVisit && position === 0) return;
           watchedInVisit = true;
           lastSaved = now;
-          chrome.storage.local.set({
+          writeStorage({
             [currentKey]: {position, duration: video.duration, completed: position >= video.duration - 10, updatedAt: now}
           });
         };
@@ -331,8 +474,61 @@
     return button;
   }
 
+  const studyPlayback = new WeakMap();
+
+  function followStudyTime(state, scroller, time, horizontal = false) {
+    let start = 0;
+    let end = state.timed.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (state.timed[middle].seconds <= time) start = middle + 1;
+      else end = middle;
+    }
+    const active = state.timed[start - 1]?.element;
+    if (active !== state.active) {
+      state.active?.removeAttribute('aria-current');
+      active?.setAttribute('aria-current', 'time');
+      state.active = active;
+      state.follow = true;
+    }
+    if (!state.follow || active?.closest('[hidden]') || state.searching || !scroller.clientWidth) return;
+    state.follow = false;
+    if (state.withinParagraph && !active?.previousElementSibling) return;
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    if (!active) {
+      scroller.scrollTo({left: 0, top: 0, behavior});
+      return;
+    }
+    const viewport = scroller.getBoundingClientRect();
+    const row = active.getBoundingClientRect();
+    // Scroll only the panel so playback never moves the surrounding page.
+    if (horizontal) {
+      if (row.left < viewport.left + 8 || row.right > viewport.right - 8) {
+        scroller.scrollBy({left: (row.left + row.right - viewport.left - viewport.right) / 2, behavior});
+      }
+    } else if (row.top < viewport.top - 1 || row.bottom > viewport.top + scroller.clientHeight + 1) {
+      scroller.scrollBy({top: row.top - viewport.top, behavior});
+    }
+  }
+
+  function refreshStudyProgress(middle) {
+    const playback = studyPlayback.get(middle);
+    const time = playback?.page === location.href ? playback.time : -1;
+    const transcript = transcriptPanels.get(middle);
+    const timeline = timelinePanels.get(middle);
+    if (transcript) {
+      followStudyTime(transcript, transcript.list, time);
+      transcript.sentences.searching = transcript.searching;
+      followStudyTime(transcript.sentences, transcript.list, time);
+    }
+    if (timeline) followStudyTime(timeline, timeline.track, time, true);
+  }
+
   const transcriptPanels = new WeakMap();
   const initializedTranscriptTabs = new WeakMap();
+  const sentenceSegmenter = new Intl.Segmenter('zh', {granularity: 'sentence'});
+  const comparableSpeech = text => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
   function renderTranscript(middle) {
     let state = transcriptPanels.get(middle);
     if (!state) {
@@ -358,15 +554,19 @@
       actions.append(search, copyAction, status);
       panel.append(list);
 
-      state = {list, status, copy, text: '', signature: ''};
+      state = {list, status, copy, text: '', signature: '', timed: [], sentences: {timed: [], withinParagraph: true}};
       state.filter = () => {
         const query = search.value.trim().toLocaleLowerCase();
+        if (state.searching && !query) state.follow = true;
+        if (state.searching && !query) state.sentences.follow = true;
+        state.searching = Boolean(query);
         let count = 0;
         for (const row of list.querySelectorAll('.elrc-transcript-cue')) {
           row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
           if (!row.hidden) count++;
         }
         status.textContent = query ? `${count} 条结果` : '';
+        refreshStudyProgress(middle);
       };
       search.addEventListener('input', state.filter);
       let toastTimer;
@@ -405,12 +605,19 @@
       tab.click();
     }
     const signature = JSON.stringify([location.href, rows]);
-    if (state.signature === signature) return;
+    const source = subtitleFiles.get('source');
+    const sourceCues = source?.page === location.href ? source.cues : undefined;
+    if (state.signature === signature && state.sourceCues === sourceCues) return;
+    state.sourceCues = sourceCues;
     state.signature = signature;
     state.text = rows.map(row => row.text).join('\n\n');
     state.copy.disabled = !state.text;
+    state.timed = [];
+    state.sentences.timed = [];
+    const captionMatches = sourceCues?.map(cue => ({...cue, normalized: comparableSpeech(cue.caption)})) || [];
+    let cueIndex = 0;
     const body = document.createDocumentFragment();
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       const cue = document.createElement('article');
       cue.className = 'elrc-transcript-cue';
       const time = document.createElement('button');
@@ -419,9 +626,37 @@
       time.textContent = row.time || '—';
       const seconds = chapterSeconds(row.time);
       time.disabled = seconds === null;
+      if (seconds !== null) state.timed.push({seconds, element: cue});
       time.addEventListener('click', () => jumpToChapter(middle, seconds));
       const text = document.createElement('p');
-      text.textContent = row.text;
+      const nextTime = chapterSeconds(rows[index + 1]?.time || '');
+      while (captionMatches[cueIndex]?.start < seconds) cueIndex++;
+      let lastTime = seconds;
+      for (const {segment, index: offset} of sentenceSegmenter.segment(row.text)) {
+        const sentence = document.createElement('span');
+        sentence.className = 'elrc-transcript-sentence';
+        sentence.textContent = segment;
+        text.append(sentence);
+        if (seconds === null || !segment.trim()) continue;
+
+        const prefix = comparableSpeech(segment).slice(0, 12);
+        const estimated = nextTime > seconds ? seconds + (nextTime - seconds) * offset / row.text.length : null;
+        let match;
+        for (let candidate = cueIndex; candidate < captionMatches.length; candidate++) {
+          const cue = captionMatches[candidate];
+          if (cue.start >= (nextTime > seconds ? nextTime : seconds + 90)) break;
+          if (cue.start < lastTime || !prefix || !cue.normalized) continue;
+          if (cue.normalized.startsWith(prefix) || cue.normalized.length >= 4 && prefix.startsWith(cue.normalized)) {
+            match = cue;
+            cueIndex = candidate + 1;
+            break;
+          }
+        }
+        const start = match?.start ?? (offset === 0 ? seconds : estimated);
+        if (start === null) continue;
+        lastTime = Math.max(start, lastTime);
+        state.sentences.timed.push({seconds: lastTime, element: sentence});
+      }
       cue.append(time, text);
       body.append(cue);
     }
@@ -431,6 +666,8 @@
       empty.textContent = '暂无逐字稿';
       body.append(empty);
     }
+    state.timed.sort((a, b) => a.seconds - b.seconds);
+    state.sentences.timed.sort((a, b) => a.seconds - b.seconds);
     state.list.replaceChildren(body);
     state.filter();
   }
@@ -449,7 +686,7 @@
       const next = studyButton('next', '往后浏览');
       previous.addEventListener('click', () => track.scrollBy({left: -track.clientWidth * 0.85, behavior: 'smooth'}));
       next.addEventListener('click', () => track.scrollBy({left: track.clientWidth * 0.85, behavior: 'smooth'}));
-      state = {track, signature: ''};
+      state = {track, signature: '', timed: []};
       state.updateButtons = () => {
         previous.disabled = track.scrollLeft <= 1;
         next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
@@ -488,6 +725,7 @@
     const samePage = state.page === location.href;
     state.signature = signature;
     state.page = location.href;
+    state.timed = [];
     const track = document.createDocumentFragment();
     for (const entry of entries) {
       const chapter = document.createElement('button');
@@ -495,6 +733,7 @@
       chapter.className = 'elrc-chapter';
       const seconds = chapterSeconds(entry.time);
       chapter.disabled = seconds === null;
+      if (seconds !== null) state.timed.push({seconds, element: chapter});
       const meta = document.createElement('span');
       meta.className = 'elrc-chapter-meta';
       const kind = document.createElement('span');
@@ -530,6 +769,7 @@
     state.track.replaceChildren(track);
     state.track.scrollLeft = offset;
     state.updateButtons();
+    refreshStudyProgress(middle);
   }
 
   const studySources = new WeakMap();
@@ -610,7 +850,7 @@
       }
       if (relevant) render();
     });
-    chrome.storage.local.get(null, data => {
+    readStorage(null, data => {
       if (!episodes.isConnected) return;
       for (const [key, value] of Object.entries(data)) {
         if (!changed.has(key)) update(key, value);
@@ -797,14 +1037,19 @@
   }
 
   function chatRole(item, body, submitted) {
-    const user = /(?:^|[\s_-])(user|human|student|learner|question|self)(?:$|[\s_-])/i;
+    const user = /(?:^|[\s_-])(user|human|student|learner|question|self|visitor)(?:$|[\s_-])/i;
     const assistant = /(?:^|[\s_-])(assistant|agent|bot|ai|answer)(?:$|[\s_-])/i;
-    const metadata = item.getAttribute('data-message-author-role') || item.getAttribute('data-author-role') ||
-      item.getAttribute('data-role') || '';
-    if (user.test(metadata)) return 'user';
-    if (assistant.test(metadata)) return 'assistant';
-    const classes = item.className.replace(/([a-z])([A-Z])/g, '$1-$2');
-    if (user.test(classes)) return 'user';
+    for (const node of [item, body]) {
+      const metadata = node.getAttribute('data-message-author-role') || node.getAttribute('data-author-role') ||
+        node.getAttribute('data-role') || '';
+      if (user.test(metadata)) return 'user';
+      if (assistant.test(metadata)) return 'assistant';
+    }
+    for (const node of [item, body]) {
+      const classes = node.className.replace(/([a-z])([A-Z])/g, '$1-$2');
+      if (user.test(classes)) return 'user';
+      if (assistant.test(classes)) return 'assistant';
+    }
     if (submitted.has(body.textContent.trim().replace(/\s+/g, ' '))) return 'user';
     return 'assistant';
   }
@@ -874,72 +1119,88 @@
       if (atEnd && rendered.length) thread.scrollTop = thread.scrollHeight;
     }
 
-    const blockRevealTimes = new WeakMap();
+    const replyText = new WeakMap();
 
-    function revealBlock(block, readyAt, reducedMotion) {
-      const delay = readyAt - performance.now();
-      function appear() {
-        if (!block.isConnected) return;
-        const atEnd = nearEnd();
-        block.hidden = false;
-        blockRevealTimes.delete(block);
-        block.animate?.([
-          {opacity: 0, transform: reducedMotion ? 'none' : 'translateY(4px)'},
-          {opacity: 1, transform: 'none'}
-        ], {duration: reducedMotion ? 125 : 225, easing: 'ease-out'});
-        followThread(atEnd);
+    function patchReply(container, snapshot, cursor) {
+      let previous = container.firstChild;
+      for (const node of snapshot.childNodes) {
+        if (cursor.offset >= cursor.limit && !cursor.complete) break;
+        const isText = node.nodeType === Node.TEXT_NODE;
+        let element = previous;
+        const matches = isText ? replyText.has(element) : element?.localName === node.localName &&
+          !replyText.has(element) && (node.localName !== 'a' || element.href === node.href);
+        if (!matches) {
+          element = isText ? document.createElement('span') : node.cloneNode(false);
+          container.insertBefore(element, previous);
+          previous?.remove();
+        }
+        if (isText) {
+          const text = node.data.slice(0, cursor.limit - cursor.offset);
+          const settled = text.slice(0, Math.max(0, cursor.before - cursor.offset));
+          let previousText = replyText.get(element) || '';
+          // Markdown can restyle the text already on screen as it receives closing syntax.
+          if (previousText.length < settled.length || !text.startsWith(previousText)) {
+            element.textContent = settled;
+            previousText = settled;
+          }
+          const tail = text.slice(previousText.length);
+          if (tail.trim()) {
+            const chunk = document.createElement('span');
+            chunk.className = 'elrc-ai-text-chunk';
+            chunk.textContent = tail;
+            element.append(chunk);
+          } else if (tail) {
+            element.append(tail);
+          }
+          replyText.set(element, text);
+          cursor.offset += text.length;
+        } else {
+          patchReply(element, node, cursor);
+        }
+        previous = element.nextSibling;
       }
-      if (delay > 2) {
-        block.hidden = true;
-        blockRevealTimes.set(block, readyAt);
-        setTimeout(appear, delay);
-      } else {
-        appear();
+      while (previous) {
+        const next = previous.nextSibling;
+        previous.remove();
+        previous = next;
       }
     }
 
-    function writeMessage(entry, body, reveal, completeOnly = false) {
-      const fragment = document.createDocumentFragment();
-      copyChatContent(body, fragment);
-      const blocks = [];
-      function collectBlocks(parent) {
-        for (const node of parent.childNodes) {
-          if (node.nodeType === Node.TEXT_NODE && !node.data.trim()) continue;
-          const wrapsBlocks = node.localName === 'div' &&
-            [...node.children].some(child => child.matches('div,p,ul,ol,blockquote,pre,table,hr,h1,h2,h3,h4,h5,h6'));
-          if (wrapsBlocks) collectBlocks(node);
-          else blocks.push(node);
+    function queueReply(entry, body) {
+      entry.reply ??= {visible: entry.content.textContent.length};
+      const reply = entry.reply;
+      reply.body = body;
+      reply.snapshot = null;
+      if (!reply.visible) entry.row.dataset.buffering = 'true';
+      if (!entry.timer) entry.timer = setTimeout(advance, 90);
+
+      function advance() {
+        entry.timer = null;
+        if (!reply.snapshot) {
+          reply.snapshot = document.createDocumentFragment();
+          copyChatContent(reply.body, reply.snapshot);
+          reply.text = reply.snapshot.textContent;
         }
-      }
-      collectBlocks(fragment);
-      if (completeOnly) blocks.pop();
-      const atEnd = nearEnd();
-      const freshBlocks = Math.max(1, blocks.length - entry.content.children.length);
-      const batchSize = Math.ceil(freshBlocks / 5);
-      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let revealed = 0;
-      for (const [index, block] of blocks.entries()) {
-        const previous = entry.content.children[index];
-        if (previous?.firstChild?.isEqualNode(block)) continue;
-        const child = document.createElement('div');
-        child.append(block);
-        if (previous) {
-          const readyAt = blockRevealTimes.get(previous);
-          previous.replaceWith(child);
-          if (readyAt) revealBlock(child, readyAt, reducedMotion);
+        const total = reply.text.length;
+        const backlog = total - reply.visible;
+        // Gather adjacent tokens into small fades, including when a full response arrives at once.
+        const step = Math.max(12, Math.ceil(backlog / 16), Math.ceil(total / 34));
+        let limit = Math.min(total, reply.visible + step);
+        if (/[\uDC00-\uDFFF]/.test(reply.text.charAt(limit))) limit++;
+        const atEnd = nearEnd();
+        if (total || reply.visible) {
+          patchReply(entry.content, reply.snapshot, {offset: 0, limit, before: reply.visible, complete: limit === total});
+          reply.visible = limit;
+          if (limit) entry.row.removeAttribute('data-buffering');
+          followThread(atEnd);
+        }
+        if (limit < total) {
+          entry.timer = setTimeout(advance, 90);
         } else {
-          entry.content.append(child);
-          if (reveal) {
-            const batch = Math.floor(revealed++ / batchSize);
-            revealBlock(child, performance.now() + batch * (reducedMotion ? 65 : 95), reducedMotion);
-          }
+          reply.snapshot = null;
+          reply.body = null;
         }
       }
-      if (!completeOnly) {
-        while (entry.content.children.length > blocks.length) entry.content.lastElementChild.remove();
-        entry.row.removeAttribute('data-buffering');
-      }
-      followThread(atEnd);
     }
 
     function render(existingConversation = false) {
@@ -951,11 +1212,10 @@
         }).filter(Boolean);
       for (const [index, {kind, body}] of messages.entries()) {
         let entry = rendered[index];
-        const lastReply = kind === 'assistant' && index === messages.length - 1;
         const signature = body.innerHTML;
-        if (entry?.signature === signature && entry.kind === kind && (lastReply || !entry.timer)) continue;
-        clearTimeout(entry?.timer);
+        if (entry?.signature === signature && entry.kind === kind) continue;
         if (!entry || entry.kind !== kind) {
+          clearTimeout(entry?.timer);
           const row = document.createElement('article');
           row.className = `elrc-ai-message elrc-ai-${kind}`;
           const label = document.createElement('span');
@@ -963,26 +1223,25 @@
           label.textContent = kind === 'user' ? '你' : '课程 AI';
           const content = document.createElement('div');
           content.className = 'elrc-ai-message-content';
-          row.append(label, content);
+          if (kind === 'user') {
+            row.setAttribute('aria-label', label.textContent);
+            row.append(content);
+          } else {
+            row.append(label, content);
+          }
           if (entry) entry.row.replaceWith(row);
           else thread.append(row);
-          entry = rendered[index] = {row, content, kind, lastBatch: 0};
+          entry = rendered[index] = {row, content, kind};
         }
         entry.signature = signature;
-        entry.timer = null;
-        if (lastReply && !existingConversation) {
-          entry.row.dataset.buffering = 'true';
-          const now = performance.now();
-          if (now - entry.lastBatch >= 220) {
-            writeMessage(entry, body, true, true);
-            entry.lastBatch = now;
-          }
-          entry.timer = setTimeout(() => {
-            entry.timer = null;
-            writeMessage(entry, body, true);
-          }, 600);
+        if (kind === 'assistant' && !existingConversation && (drawer.open || entry.reply)) {
+          queueReply(entry, body);
+        } else if (kind === 'user') {
+          entry.content.textContent = (body.innerText || body.textContent).trim();
         } else {
-          writeMessage(entry, body, !existingConversation && kind === 'user');
+          const fragment = document.createDocumentFragment();
+          copyChatContent(body, fragment);
+          entry.content.replaceChildren(fragment);
         }
       }
       while (rendered.length > messages.length) {
@@ -1040,7 +1299,8 @@
         if (nextDocument) {
           frameObserver = new MutationObserver(connect);
           frameObserver.observe(nextDocument, {
-            childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'disabled']
+            childList: true, subtree: true, characterData: true, attributes: true,
+            attributeFilter: ['class', 'disabled', 'data-message-author-role', 'data-author-role', 'data-role']
           });
         }
       }
@@ -1153,8 +1413,54 @@
     if (drawer.open) drawer.dismiss();
     else drawer.show(event.currentTarget);
   }
+  const nativeChoiceSelector = 'p, label, [role="option"], [role="radio"], [role="menuitemradio"]';
+  const audioSelectionByPlayer = new WeakMap();
+
+  function readNativeChoices(popup) {
+    if (!popup) return [];
+    const activeClass = node => node?.matches('.active,.selected,.checked,.is-active,.is-selected,.is-checked,.current,[aria-checked="true"],[aria-selected="true"],[data-selected="true"]');
+    const entries = [...popup.querySelectorAll(nativeChoiceSelector)];
+    return entries.filter(node => !node.closest('.elrc-focus-native-menu') && !entries.some(parent => parent !== node && parent.contains(node)))
+      .flatMap(node => {
+        const input = node.querySelector('input[type=checkbox], input[type=radio]');
+        const label = node.textContent.replace(/\s+/g, ' ').trim();
+        if (!label) return [];
+        const checked = Boolean(input?.checked || activeClass(node) || activeClass(node.parentElement) && node.parentElement !== popup ||
+          node.querySelector('.is-checked,[aria-checked="true"],.el-icon-check'));
+        const disabled = input?.disabled || node.matches('.disabled,.is-disabled,[aria-disabled="true"]');
+        return [{label, checked, disabled, action: () => (input || node).click()}];
+      });
+  }
+
+  function setDefaultAudio(player) {
+    if (!player || audioSelectionByPlayer.get(player)?.page === location.href ||
+        ![...player.querySelectorAll(recordingSelector)].some(video => video.readyState > 0)) return;
+    const findCloseup = () => readNativeChoices(player.querySelector(':scope > .tool_bar > .sound_source .modal'))
+      .find(option => !option.disabled && /(?:教师|老师).*近景|^近景/.test(option.label));
+    const closeup = findCloseup();
+    if (!closeup) return;
+    const page = location.href;
+    const selection = {page, applyDefault() {
+      if (!player.isConnected || location.href !== page || audioSelectionByPlayer.get(player) !== selection) return;
+      const choice = findCloseup();
+      if (choice && !choice.checked) choice.action();
+    }};
+    audioSelectionByPlayer.set(player, selection);
+    if (!closeup.checked) closeup.action();
+    // The site's delayed initialization may restore its default after metadata is available.
+    for (const delay of [300, 1200, 2500]) setTimeout(selection.applyDefault, delay);
+  }
+
+  document.addEventListener('loadedmetadata', event => {
+    if (event.target instanceof HTMLVideoElement && event.target.matches(recordingSelector)) {
+      setDefaultAudio(event.target.closest('.review_student .multi_view_player_container'));
+    }
+  }, true);
   document.addEventListener('click', event => {
     if (event.isTrusted && event.target instanceof Element) {
+      const audioOption = event.target.closest(nativeChoiceSelector)?.closest('.sound_source .modal');
+      const player = audioOption?.closest('.review_student .multi_view_player_container');
+      if (player) audioSelectionByPlayer.set(player, {page: location.href});
       const ppt = event.target.closest('.tool_bar .pptList');
       if (ppt) { event.preventDefault(); event.stopImmediatePropagation(); ppt.click(); return; }
       if (event.target.matches('.multi_view_player_container .tool_bar')) { event.stopImmediatePropagation(); return; }
@@ -1260,7 +1566,7 @@
     const original = document.createElement('button');
     original.type = 'button'; original.textContent = '多视图';
     const floating = document.createElement('button');
-    floating.type = 'button'; floating.textContent = '悬浮小窗';
+    floating.type = 'button'; floating.textContent = '画中画';
     for (const [button, icon] of [[original, 'frames'], [floating, 'pip']]) {
       const label = button.textContent;
       button.className = 'elrc-layout-choice';
@@ -1336,15 +1642,14 @@
       positionFrame = 0;
       if (!state.enabled || !group || !floatItem) return;
       fitMainPlayer();
-      const bounds = group.getBoundingClientRect();
-      const maxWidth = Math.max(64, Math.min(bounds.width - 32, (bounds.height - 104) * 16 / 9));
+      const {clientWidth: widthAvailable, clientHeight: heightAvailable} = group;
+      const maxWidth = Math.max(64, Math.min(widthAvailable - 32, (heightAvailable - 104) * 16 / 9));
       const minWidth = Math.min(140, maxWidth);
-      const width = Math.max(minWidth, Math.min(maxWidth, state.width ? state.width * bounds.width : Math.min(bounds.width * 0.25, 360)));
+      const width = Math.max(minWidth, Math.min(maxWidth, state.width ? state.width * widthAvailable : Math.min(widthAvailable * 0.25, 360)));
       floatItem.style.setProperty('--elrc-float-width', `${width}px`);
-      const small = floatItem.getBoundingClientRect();
-      const margin = Math.min(16, bounds.width / 30);
-      const maxX = Math.max(margin, bounds.width - small.width - margin);
-      const maxY = Math.max(margin, bounds.height - small.height - 88);
+      const margin = Math.min(16, widthAvailable / 30);
+      const maxX = Math.max(margin, widthAvailable - floatItem.offsetWidth - margin);
+      const maxY = Math.max(margin, heightAvailable - floatItem.offsetHeight - 88);
       floatItem.style.setProperty('--elrc-float-left', `${margin + state.x * (maxX - margin)}px`);
       floatItem.style.setProperty('--elrc-float-top', `${margin + state.y * (maxY - margin)}px`);
     }
@@ -1526,7 +1831,7 @@
       const statusText = available ? '' : '加载两个机位后可开启小窗';
       if (status.textContent !== statusText) status.textContent = statusText;
       document.documentElement.classList.toggle('elrc-focus-mode', active);
-      panel.dataset.mode = active ? '悬浮小窗' : '多视图';
+      panel.dataset.mode = active ? '画中画' : '多视图';
       for (const camera of cameras) {
         camera.item.classList.toggle('elrc-focus-main', active && camera.id === state.mainId);
         camera.item.classList.toggle('elrc-focus-float', active && camera.id === state.floatId);
@@ -1853,6 +2158,16 @@
     let pendingChoice;
     let pendingChoiceTimer = 0;
     let markerSignature = '';
+    const timedCaption = document.createElement('div');
+    timedCaption.className = 'elrc-timed-caption';
+    timedCaption.hidden = true;
+    const captionText = document.createElement('span');
+    timedCaption.append(captionText);
+    let renderedCaption = '';
+    let captionLanguage;
+    let captionSelection;
+    const lastCorrection = new WeakMap();
+    const lastRestart = new WeakMap();
     const adjustmentValues = [
       {name: '亮度', filter: 'brightness', min: 50, max: 150, value: 100},
       {name: '对比度', filter: 'contrast', min: 50, max: 150, value: 100},
@@ -2015,23 +2330,8 @@
       return button;
     }
 
-    function activeClass(node) {
-      return node?.matches('.active,.selected,.checked,.is-active,.is-selected,.is-checked,.current,[aria-checked="true"],[aria-selected="true"],[data-selected="true"]');
-    }
-
     function nativeChoices(selector) {
-      const popup = getNative(selector)?.querySelector('.modal');
-      if (!popup) return [];
-      const entries = [...popup.querySelectorAll('p, label, [role="option"], [role="radio"], [role="menuitemradio"]')];
-      return entries.filter(node => !node.closest('.elrc-focus-native-menu') && !entries.some(parent => parent !== node && parent.contains(node)))
-        .flatMap(node => {
-          const input = node.querySelector('input[type=checkbox], input[type=radio]');
-          const label = node.textContent.replace(/\s+/g, ' ').trim();
-          if (!label) return [];
-          const checked = Boolean(input?.checked || activeClass(node) || activeClass(node.parentElement) && node.parentElement !== popup ||
-            node.querySelector('.is-checked,[aria-checked="true"],.el-icon-check'));
-          return [{label, checked, action: () => (input || node).click()}];
-        });
+      return readNativeChoices(getNative(selector)?.querySelector('.modal'));
     }
 
     function normalizedAudio(label) {
@@ -2064,7 +2364,7 @@
       if (id === 'audio') return currentAudio() || '未识别';
       if (id === 'layout') return getPictureSettings(middle)?.dataset.mode || '';
       if (id === 'camera') {
-        const names = getPictureSettings(middle)?.dataset.mode === '悬浮小窗'
+        const names = getPictureSettings(middle)?.dataset.mode === '画中画'
           ? videoCameras().filter(camera => player.contains(camera.item) &&
             camera.item.matches('.elrc-focus-main,.elrc-focus-float')).map(camera => camera.name)
           : nativeChoices('.frame').filter(choice => choice.checked).map(choice => choice.label);
@@ -2104,7 +2404,7 @@
     function showSetting(item) {
       const back = () => showSettings(item.id);
       const body = makeMenuPage(item.id, item.name, back);
-      if (item.id === 'layout' || item.id === 'camera' && getPictureSettings(middle)?.dataset.mode === '悬浮小窗') {
+      if (item.id === 'layout' || item.id === 'camera' && getPictureSettings(middle)?.dataset.mode === '画中画') {
         const section = getPictureSettings(middle);
         if (!section) showUnavailable(body, '画面模式正在加载');
         else {
@@ -2137,18 +2437,26 @@
         }
         return;
       }
-      const multiple = ['camera', 'captions', 'mark'].includes(id);
+      const multiple = ['camera', 'mark'].includes(id);
       body.setAttribute('role', multiple ? 'group' : 'radiogroup');
       body.setAttribute('aria-label', id === 'audio' ? '音源' : id === 'captions' ? '字幕' : '选项');
       const buttons = [];
       for (const entry of entries) {
         const choice = makeChoice(body, entry.label, () => {
           const current = nativeChoices(selector).find(item => item.label === entry.label);
-          if (!current) return;
+          if (!current || current.disabled) return;
           const before = id === 'audio' ? currentAudio() : '';
           if (id === 'audio') {
+            audioSelectionByPlayer.set(player, {page: location.href});
             stopPendingChoice();
             pendingChoice = {label: entry.label, before};
+          }
+          if (id === 'captions') {
+            captionSelection = {page: location.href, label: current.label};
+            if (!current.checked) current.action();
+            synchronizeMenu();
+            update();
+            return;
           }
           current.action();
           synchronizeMenu();
@@ -2168,7 +2476,8 @@
       }
       refreshChoices = () => {
         const fresh = nativeChoices(selector);
-        const active = id === 'audio' ? currentAudio(fresh) : null;
+        const active = id === 'audio' ? currentAudio(fresh) :
+          id === 'captions' ? selectedCaption(fresh)?.label ?? '' : null;
         for (const {label, choice} of buttons) {
           const checked = active !== null ? label === active : fresh.some(item => item.label === label && item.checked);
           if (choice.getAttribute('aria-checked') !== String(checked)) choice.setAttribute('aria-checked', String(checked));
@@ -2180,8 +2489,39 @@
     function showCaptions() {
       const body = makeMenuPage('captions', '字幕');
       renderNativePage(body, '.text_track', 'captions');
+      const adjustment = document.createElement('label');
+      adjustment.className = 'elrc-caption-background-setting';
+      const title = document.createElement('span');
+      title.textContent = '背景不透明度';
+      const value = document.createElement('span');
+      value.className = 'elrc-caption-background-value';
+      value.setAttribute('aria-hidden', 'true');
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.className = 'elrc-adjust-slider';
+      slider.min = '0';
+      slider.max = '100';
+      slider.value = String(current.captionBackgroundOpacity);
+      slider.setAttribute('aria-label', '字幕背景不透明度');
+      value.textContent = `${slider.value}%`;
+      slider.addEventListener('input', () => {
+        setCaptionBackgroundOpacity(slider.valueAsNumber);
+        value.textContent = `${slider.value}%`;
+      });
+      slider.addEventListener('change', () => writeStorage({captionBackgroundOpacity: slider.valueAsNumber}));
+      adjustment.append(title, value, slider);
+      body.append(adjustment);
       const selected = body.querySelector('[aria-checked="true"]') || body.querySelector('.elrc-menu-choice');
       (selected || menu.querySelector('.elrc-menu-back'))?.focus({preventScroll: true});
+    }
+
+    function selectedCaption(choices = nativeChoices('.text_track')) {
+      if (captionSelection?.page === location.href) {
+        const requested = choices.find(choice => choice.label === captionSelection.label);
+        if (requested) return requested;
+      }
+      return choices.find(choice => choice.checked && !/关闭|off/i.test(choice.label)) ||
+        choices.find(choice => choice.checked);
     }
 
     function selectedRate() {
@@ -2193,7 +2533,7 @@
       const choice = nativeChoices('.speed').find(item => Number(item.label.match(/\d+(?:\.\d+)?/)?.[0]) === rate ||
         rate === 1 && /正常|标准|normal/i.test(item.label));
       if (choice) choice.action();
-      else for (const video of liveFeeds()) video.playbackRate = rate;
+      for (const video of liveFeeds()) video.playbackRate = rate;
       synchronizeMenu();
       requestAnimationFrame(synchronizeMenu);
       if (selectedRate() === rate) notify(`播放速度 ${rate}×`);
@@ -2289,7 +2629,10 @@
       synchronizeMarkers();
       const rate = `${selectedRate()}×`;
       if (speed.textContent !== rate) speed.textContent = rate;
-      const captionActive = nativeChoices('.text_track').some(choice => choice.checked && !/关闭|off/i.test(choice.label));
+      const label = selectedCaption()?.label;
+      captionLanguage = !label || /关闭|off/i.test(label) ? undefined :
+        /英文|英语|English/i.test(label) ? 'english' : 'source';
+      const captionActive = Boolean(captionLanguage);
       if (captions.getAttribute('aria-pressed') !== String(captionActive)) captions.setAttribute('aria-pressed', String(captionActive));
       const audio = currentAudio();
       if (audio) lastAudio = audio;
@@ -2304,48 +2647,95 @@
     play.classList.add('elrc-play-toggle');
     playbackToggles.set(player, togglePlayback);
     function togglePlayback(event) {
+      if (!event.isTrusted) return;
       const feeds = liveFeeds();
-      const playing = feeds.some(video => !video.paused && !video.ended);
-      if (event.isTrusted) allowPlayerPlayback(player);
-      const nativePlay = getNative('span:has(+ .multi_view_player_time)') ||
-        getNative('.play_btn') || getNative('.play_button') || getNative('.play');
-      if (nativePlay) nativePlay.click();
-      else if (playing) feeds.forEach(video => video.pause());
-      else if (event.isTrusted) feeds.forEach(video => video.play().catch(() => {}));
-      notify('', playing ? 'pause' : 'play');
+      const previous = playbackPositions.get(player);
+      const source = playbackClock(player, feeds);
+      const playing = hasPlayingFeed(player) || (!source?.ended && playbackRequested(player));
+      let time = source?.ended ? undefined : source?.currentTime;
+      if (!playing && previous?.paused && previous.page === location.href && !source?.ended) time = previous.time;
+      cancelResume();
+      player.dataset.elrcTimeline = location.href;
+      setPlaybackIntent(player, !playing);
+      if (playing) {
+        playbackPositions.set(player, {page: location.href, time, paused: true});
+        feeds.forEach(video => video.pause());
+        if (Number.isFinite(time)) positionFeeds(feeds, time, 0.15);
+      } else {
+        // Resume the media directly. A second toggle through the site can seek asynchronously.
+        playbackPositions.delete(player);
+        if (Number.isFinite(time)) positionFeeds(feeds, time, 0.15);
+        const request = playbackIntent.get(player);
+        Promise.allSettled(feeds.map(video => video.play())).then(() => {
+          if (!player.isConnected || request.page !== location.href || playbackIntent.get(player) !== request || hasPlayingFeed(player)) return;
+          setPlaybackIntent(player, false);
+          update();
+        });
+      }
+      update();
+      notify('', hasPlayingFeed(player) ? 'pause' : 'play');
     }
 
-    const audioSelector = '.drag_bar:last-of-type';
     const volumeControl = document.createElement('div');
     volumeControl.className = 'elrc-volume-control';
     leading.append(volumeControl);
-    const mute = makeButton(volumeControl, 'volume', '静音', () => getNative(`${audioSelector} > span`)?.click());
     const volume = document.createElement('input');
-    let preferredVolume = 0.6;
-    let volumeAdjusted = false;
-    function applyVolume() {
-      for (const video of liveFeeds()) {
-        if (Math.abs(video.volume - preferredVolume) > 0.001) video.volume = preferredVolume;
-      }
+    let preferredVolume = 1;
+    let lastAudibleVolume = 1;
+    let volumePage = location.href;
+    let audioStarted = false;
+    let initializedPlayback;
+    const mute = makeButton(volumeControl, 'volume', '静音', () => {
+      preferredVolume = preferredVolume ? 0 : lastAudibleVolume;
+      applyVolume();
+      update();
+    });
+    function applyFeedVolume(video) {
+      if (Math.abs(video.volume - preferredVolume) > 0.001) video.volume = preferredVolume;
     }
+    function applyVolume() {
+      if (!current.wide) return;
+      const level = String(preferredVolume);
+      if (player.dataset.elrcVolume !== level) player.dataset.elrcVolume = level;
+      liveFeeds().forEach(applyFeedVolume);
+    }
+
     volume.type = 'range';
     volume.className = 'elrc-volume';
     volume.min = '0'; volume.max = '1'; volume.step = '0.01';
+    volume.value = '1';
     volume.setAttribute('aria-label', '音量');
     volume.addEventListener('input', () => {
-      volumeAdjusted = true;
       preferredVolume = Number(volume.value);
+      if (preferredVolume > 0) lastAudibleVolume = preferredVolume;
       applyVolume();
     });
-    volume.addEventListener('change', () => chrome.storage.local.set({playbackVolume: preferredVolume}));
-    chrome.storage.local.get('playbackVolume', data => {
-      if (!player.isConnected || volumeAdjusted) return;
-      const saved = data.playbackVolume;
-      if (typeof saved === 'number' && Number.isFinite(saved)) preferredVolume = Math.min(1, Math.max(0, saved));
+    player.addEventListener('loadedmetadata', () => {
       applyVolume();
-      volume.value = String(preferredVolume);
-    });
-    player.addEventListener('loadedmetadata', applyVolume, true);
+      queueMicrotask(() => { if (player.isConnected) applyVolume(); });
+    }, true);
+    function initializeAudio() {
+      if (audioStarted || !liveFeeds().some(video => video.readyState >= 3)) return;
+      audioStarted = true;
+      requestAnimationFrame(() => {
+        if (!player.isConnected || volumePage !== location.href) return;
+        setDefaultAudio(player);
+        audioSelectionByPlayer.get(player)?.applyDefault?.();
+        applyVolume();
+      });
+    }
+    player.addEventListener('canplay', initializeAudio, true);
+    player.addEventListener('play', () => {
+      const intent = playbackIntent.get(player);
+      if (!playbackRequested(player) || initializedPlayback === intent) return;
+      initializedPlayback = intent;
+      requestAnimationFrame(() => {
+        if (!player.isConnected || !playbackRequested(player)) return;
+        audioSelectionByPlayer.get(player)?.applyDefault?.();
+        applyVolume();
+      });
+    }, true);
+    applyVolume();
     volumeControl.append(volume);
     volumeControl.addEventListener('pointerenter', () => volumeControl.classList.add('elrc-volume-open'));
     volumeControl.addEventListener('pointerleave', () => volumeControl.classList.remove('elrc-volume-open'));
@@ -2357,14 +2747,55 @@
       if (origin === button) closeMenu();
       else beginMenu(button, 'settings', showSettings);
     }).setAttribute('aria-expanded', 'false');
-    const theater = makeButton(trailing, 'theater', '切换宽屏布局', () => {
-      document.documentElement.classList.toggle('elrc-standard-view');
+    const root = document.documentElement;
+    let layoutAnimations = [];
+
+    function stopLayoutAnimations() {
+      for (const animation of layoutAnimations) animation.cancel();
+      layoutAnimations = [];
+    }
+
+    function setTheater(enabled, animate = true) {
+      const changed = root.classList.contains('elrc-standard-view') === enabled;
+      if (!changed) return;
+      const moving = [player, ...middle.querySelectorAll(':scope > :is(.header_box,.elrc-watch-sidebar,.elrc-permanent-transcript,.elrc-permanent-timeline)')];
+      const before = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? moving.map(element => element.getBoundingClientRect()) : [];
+      stopLayoutAnimations();
+      root.classList.toggle('elrc-standard-view', !enabled);
       window.dispatchEvent(new Event('resize'));
+      for (const [index, from] of before.entries()) {
+        const element = moving[index];
+        const to = element.getBoundingClientRect();
+        if (!from.width || !to.width || !from.height || !to.height || !element.animate) continue;
+        const x = from.left - to.left;
+        const y = from.top - to.top;
+        const scaleX = element === player ? from.width / to.width : 1;
+        const scaleY = element === player ? from.height / to.height : 1;
+        if (Math.abs(x) < 1 && Math.abs(y) < 1 && Math.abs(scaleX - 1) < .005 && Math.abs(scaleY - 1) < .005) continue;
+        layoutAnimations.push(element.animate([
+          {transformOrigin: 'top left', transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})`},
+          {transformOrigin: 'top left', transform: 'none'}
+        ], {duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards'}));
+      }
       requestAnimationFrame(() => {
         const episodes = middle.querySelector('.elrc-episodes');
         if (episodes) locateCurrentEpisode(episodes);
       });
       update();
+    }
+
+    const theater = makeButton(trailing, 'theater', '切换宽屏布局', () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().then(() => {
+          if (player.isConnected) setTheater(true, false);
+        }).catch(() => {});
+      } else if (webFullscreen?.player === player) {
+        webFullscreen.close();
+        setTheater(true, false);
+      } else {
+        setTheater(root.classList.contains('elrc-standard-view'));
+      }
     });
     const web = makeButton(trailing, 'viewport', '网页全屏', () => {
       if (webFullscreen?.player === player) {
@@ -2381,8 +2812,8 @@
 
     function openWebFullscreen() {
       webFullscreen?.close();
+      stopLayoutAnimations();
       closeMenu();
-      const root = document.documentElement;
       const inertNodes = [];
       const host = player.closest('.player_box_container');
       if (host) {
@@ -2424,11 +2855,10 @@
       webFullscreen.close(true);
     }, events);
     const fullscreen = makeButton(trailing, 'fullscreen', '全屏', () => {
+      stopLayoutAnimations();
       if (webFullscreen?.player === player) webFullscreen.close();
-      const control = getNative('.full_screen_btn');
-      if (control) control.click();
-      else if (document.fullscreenElement) document.exitFullscreen();
-      else player.requestFullscreen();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else player.requestFullscreen().catch(() => {});
     });
     captions.setAttribute('aria-expanded', 'false');
     speed.setAttribute('aria-expanded', 'false');
@@ -2441,7 +2871,7 @@
     function showControls() {
       controls.classList.remove('elrc-controls-idle');
       clearTimeout(idleTimer);
-      idleTimer = setTimeout(hideControls, 2200);
+      idleTimer = setTimeout(hideControls, 1500);
     }
 
     player.addEventListener('pointerenter', showControls);
@@ -2458,6 +2888,13 @@
     player.addEventListener('click', event => {
       const target = event.target;
       if (!(target instanceof Element) || event.button !== 0 || event.defaultPrevented || !current.wide) return;
+      if (view && !controls.contains(target) && !target.closest('.tool_bar')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeMenu();
+        hideControls();
+        return;
+      }
       if (target.closest('.elrc-playback-controls,.tool_bar,.elrc-focus-float,.item_tool_bar,.elrc-float-handle,.elrc-float-resize')) return;
       const namedPlayback = target.closest('.center_play_btn,.play_btn,.play_button,[aria-label="播放"],[aria-label="暂停"],[title="播放"],[title="暂停"]');
       if (!namedPlayback && target.closest('a,button,input,label,select,textarea,[contenteditable],[role="button"]')) return;
@@ -2482,6 +2919,7 @@
     controls.addEventListener('pointerdown', event => event.stopPropagation());
     document.addEventListener('pointerdown', event => {
       if (!view || controls.contains(event.target)) return;
+      if (event.button === 0 && player.contains(event.target)) return;
       closeMenu();
       hideControls();
     }, events);
@@ -2513,10 +2951,85 @@
       seek.setAttribute('aria-valuetext', text);
     }
 
-    function update() {
+    function updateCaptions(time) {
+      const subtitles = captionLanguage && subtitleFiles.get(captionLanguage);
+      const cues = subtitles?.page === location.href && subtitles.cues.length ? subtitles.cues : null;
+      player.classList.toggle('elrc-timed-caption-ready', Boolean(cues));
+      const text = cues ? captionAt(cues, time) : '';
+      if (renderedCaption !== text) {
+        renderedCaption = text;
+        captionText.textContent = text;
+        window.renderMathInElement(captionText, {
+          delimiters: [
+            {left: '$$', right: '$$', display: false},
+            {left: '\\(', right: '\\)', display: false},
+            {left: '\\[', right: '\\]', display: false},
+            {left: '$', right: '$', display: false},
+          ],
+          output: 'mathml',
+          strict: 'ignore',
+          trust: false,
+          maxExpand: 100,
+          maxSize: 8,
+          errorCallback() {},
+        });
+      }
+      timedCaption.hidden = !text;
+    }
+
+    function synchronizeRecordingFeeds(event) {
+      const video = event.target;
+      if (!current.wide || player.dataset.elrcTimeline !== location.href ||
+          !(video instanceof HTMLVideoElement) || !video.matches(recordingSelector)) return;
+      if (!playbackRequested(player)) {
+        const position = playbackPositions.get(player);
+        if (event.type === 'canplay' && position?.page === location.href && position.paused) {
+          positionFeeds([video], position.time);
+        }
+        return;
+      }
+
       const feeds = liveFeeds();
-      const source = feeds.find(video => video.readyState && !video.muted) || feeds.find(video => video.readyState);
-      const playing = feeds.some(video => !video.paused && !video.ended);
+      const clock = playbackClock(player, feeds);
+      if (!clock || clock.paused || clock.seeking || clock.readyState < 3) return;
+      if (event.type === 'timeupdate' && video !== clock) return;
+      const time = clock.currentTime;
+      const intent = playbackIntent.get(player);
+      const now = performance.now();
+      if (event.type === 'timeupdate') {
+        if (intent.lastSyncTime === time) return;
+        intent.lastSyncTime = time;
+      } else if (now - intent.advancedAt >= 800) {
+        return;
+      }
+      const rate = clock.playbackRate;
+      const tolerance = Math.max(0.5, rate * 0.3);
+      for (const feed of event.type === 'canplay' ? [video] : feeds) {
+        if (feed === clock || feed.seeking || feed.readyState < 2 ||
+            !Number.isFinite(feed.duration) || time >= feed.duration) continue;
+        if (feed.playbackRate !== rate) feed.playbackRate = rate;
+        if (Math.abs(feed.currentTime - time) > tolerance && now - (lastCorrection.get(feed) ?? -Infinity) >= 1000) {
+          lastCorrection.set(feed, now);
+          positionFeeds([feed], time, tolerance);
+        }
+        if (feed.paused && !feed.ended && now - (lastRestart.get(feed) ?? -Infinity) >= 2000) {
+          lastRestart.set(feed, now);
+          feed.play().catch(() => {});
+        }
+      }
+    }
+
+    function update() {
+      if (volumePage !== location.href) {
+        volumePage = location.href;
+        preferredVolume = 1;
+        lastAudibleVolume = 1;
+        audioStarted = false;
+        applyVolume();
+      }
+      const feeds = liveFeeds();
+      const source = playbackClock(player, feeds);
+      const playing = feeds.some(video => !video.paused && !video.ended) || (!source?.ended && playbackRequested(player));
       const duration = Number.isFinite(source?.duration) ? source.duration : 0;
       const time = Math.min(duration, source?.currentTime || 0);
       const muted = !source || feeds.every(video => video.muted || video.volume === 0);
@@ -2525,13 +3038,15 @@
       setPlayerIcon(mute, muted ? 'mute' : 'volume');
       labelButton(mute, muted ? '取消静音' : '静音');
       if (document.activeElement !== volume) volume.value = String(source?.volume ?? 1);
-      const theaterOn = !document.documentElement.classList.contains('elrc-standard-view');
+      const expanded = Boolean(document.fullscreenElement?.contains(player) ||
+        document.fullscreenElement && player.contains(document.fullscreenElement));
+      const webOn = !expanded && webFullscreen?.player === player;
+      const theaterOn = !expanded && !webOn && !root.classList.contains('elrc-standard-view');
       theater.setAttribute('aria-pressed', String(theaterOn));
       labelButton(theater, theaterOn ? '退出宽屏布局' : '宽屏布局');
-      const webOn = webFullscreen?.player === player;
       web.setAttribute('aria-pressed', String(webOn));
       labelButton(web, webOn ? '退出网页全屏' : '网页全屏');
-      const expanded = Boolean(document.fullscreenElement?.contains(player) || document.fullscreenElement === player);
+      fullscreen.setAttribute('aria-pressed', String(expanded));
       setPlayerIcon(fullscreen, expanded ? 'exit' : 'fullscreen');
       labelButton(fullscreen, expanded ? '退出全屏' : '全屏');
       if (!scrubbing) {
@@ -2540,18 +3055,29 @@
         seek.value = String(time);
         displayTime(time, duration);
       }
+      if (duration > 0) studyPlayback.set(middle, {page: location.href, time});
+      else studyPlayback.delete(middle);
+      refreshStudyProgress(middle);
+      updateCaptions(time);
     }
 
-    for (const event of ['timeupdate', 'loadedmetadata', 'durationchange', 'play', 'pause', 'volumechange', 'ended', 'seeked', 'ratechange']) {
+    for (const event of ['timeupdate', 'canplay']) player.addEventListener(event, synchronizeRecordingFeeds, {capture: true, ...events});
+    for (const event of ['timeupdate', 'loadedmetadata', 'durationchange', 'play', 'pause', 'volumechange', 'ended', 'seeking', 'seeked', 'ratechange']) {
       player.addEventListener(event, update, true);
     }
     for (const event of ['ratechange', 'volumechange', 'loadedmetadata']) player.addEventListener(event, synchronizeMenu, true);
+    document.addEventListener('elrc-subtitle-response', () => {
+      if (current.wide) renderTranscript(middle);
+      update();
+    }, events);
     document.addEventListener('fullscreenchange', () => {
+      stopLayoutAnimations();
       if (document.fullscreenElement && webFullscreen?.player === player) webFullscreen.close();
       else update();
     }, events);
     const observer = new MutationObserver(records => {
       if (!player.isConnected) {
+        stopLayoutAnimations();
         if (webFullscreen?.player === player) webFullscreen.close();
         closeMenu();
         stopPendingChoice();
@@ -2576,7 +3102,8 @@
     observer.observe(middle, {childList: true, subtree: true});
     observer.observe(native, {subtree: true, attributes: true, attributeFilter: ['class', 'checked', 'aria-checked', 'aria-selected', 'style']});
     player.classList.add('elrc-has-custom-controls');
-    player.append(controls, feedback);
+    player.append(timedCaption, controls, feedback);
+    initializeAudio();
     update();
     synchronizeMenu();
     showControls();
@@ -2598,6 +3125,7 @@
     if (current.wide) refreshEpisodeQueue();
     const middle = document.querySelector('.review_student .middle_content');
     if (!middle) return;
+    setDefaultAudio(middle.querySelector('.multi_view_player_container'));
     const header = middle.querySelector('.header_box');
     let toolbar = middle.querySelector('.elrc-toolbar');
     if (!toolbar) {
@@ -2623,10 +3151,11 @@
       watchStudySources(middle);
     }
   }
-  chrome.storage.local.get(defaults, apply);
+  readStorage(defaults, apply);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (Object.keys(defaults).some(key => key in changes)) chrome.storage.local.get(defaults, apply);
+    if (changes.captionBackgroundOpacity) setCaptionBackgroundOpacity(changes.captionBackgroundOpacity.newValue);
+    if (Object.keys(defaults).some(key => key !== 'captionBackgroundOpacity' && key in changes)) readStorage(defaults, apply);
     const episodes = document.querySelector('.elrc-episodes');
     if (episodes) progressByQueue.get(episodes)?.(changes);
   });
