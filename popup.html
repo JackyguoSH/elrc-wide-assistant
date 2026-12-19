@@ -1,3 +1,33 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>ELRC 宽屏助手</title></head><body>
-<header><div class="mark">E</div><div><h1>宽屏助手</h1><p>上海科技大学 · 课程回放</p></div></header>
-<main><label><span><strong>宽屏布局</strong><small>缩减边距，留出更多观看空间</small></span><input id="wide" type="checkbox"><i></i></label><label><span><strong>隐藏两侧面板</strong><small>隐藏课程页原有的侧栏</small></span><input id="panels" type="checkbox"><i></i></label><label><span><strong>隐藏个人水印</strong><small>隐藏网页叠加层，保留字幕与控制栏</small></span><input id="watermark" type="checkbox"><i></i></label><label><span><strong>自动折叠顶部导航</strong><small>鼠标移到页面顶部时展开</small></span><input id="autoHideHeader" type="checkbox"><i></i></label></main><footer>设置会自动保存 · 仅在课程回放页生效</footer><script src="popup.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <title>ELRC 宽屏助手</title>
+</head>
+<body>
+<div class="panel">
+  <header>
+    <img src="icons/icon-128.png" alt="" width="36" height="36">
+    <h1>宽屏助手</h1>
+    <label class="master-switch">启用 <input id="enabled" type="checkbox" role="switch" aria-label="启用宽屏助手"></label>
+  </header>
+  <main>
+    <fieldset id="preferences">
+    <label>隐藏播放水印 <input id="watermark" type="checkbox" role="switch"></label>
+    <label>自动折叠顶部导航 <input id="autoHideHeader" type="checkbox" role="switch"></label>
+    <label>按课程记忆画中画布局 <input id="rememberPictureInPicture" type="checkbox" role="switch"></label>
+    <label>菜单展开方式
+      <span class="menu-select"><select id="menuOpenMode">
+        <option value="hover">悬停展开</option>
+        <option value="click">点击展开</option>
+      </select></span>
+    </label>
+    <button id="sync">逐字稿自动保存 <span>›</span></button>
+    </fieldset>
+  </main>
+</div>
+  <script src="popup.js"></script>
+</body>
+</html>

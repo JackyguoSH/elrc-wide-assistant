@@ -1,7 +1,10 @@
 (() => {
   const responses = new Map();
+  let enabled = false;
+  document.addEventListener('elrc-enable-subtitles', () => { enabled = true; }, {once: true});
 
   function subtitleLanguage(input) {
+    if (!enabled) return;
     let url;
     try {
       url = new URL(input instanceof Request ? input.url : input, location.href);

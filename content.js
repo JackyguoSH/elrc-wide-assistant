@@ -1,6 +1,17 @@
-(() => {
-  const defaults = { wide: true, watermark: true, panels: true, autoHideHeader: false, captionBackgroundOpacity: 72 };
-  let current = defaults;
+(function startWhenEnabled(start) {
+  if (new URLSearchParams(location.search).has("elrcTranscriptSync")) return;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const setting = changes.enabled;
+    if (area === 'local' && setting && (setting.newValue !== false) !== (setting.oldValue !== false)) {
+      location.reload();
+    }
+  });
+  chrome.storage.local.get({enabled: true}, ({enabled}) => {
+    if (!chrome.runtime?.lastError && enabled !== false) start();
+  });
+})(() => {
+  const defaults = { watermark: true, autoHideHeader: false, rememberPictureInPicture: true, menuOpenMode: 'hover', captionBackgroundOpacity: 72 };
+  let current = { ...defaults, wide: true };
   let webFullscreen;
   let storageDisconnected = false;
   const subtitleFiles = new Map();
@@ -51,6 +62,7 @@
       // The native overlay is still available for responses without recognized timed captions.
     }
   });
+  document.dispatchEvent(new Event('elrc-enable-subtitles'));
   document.dispatchEvent(new CustomEvent('elrc-request-subtitle-responses'));
 
   function captionAt(cues, time) {
@@ -99,14 +111,16 @@
   }
 
   function apply(settings) {
-    current = { ...defaults, ...settings };
+    const previousMenuMode = current.menuOpenMode;
+    current = { ...defaults, ...settings, wide: true };
+    if (previousMenuMode !== current.menuOpenMode) document.dispatchEvent(new Event('elrc-menu-mode-change'));
     setCaptionBackgroundOpacity(current.captionBackgroundOpacity);
     if (!current.wide) webFullscreen?.close();
     const root = document.documentElement;
     if (!root) return;
     root.classList.toggle('elrc-wide', current.wide);
     root.classList.toggle('elrc-hide-watermark', current.watermark);
-    root.classList.toggle('elrc-hide-panels', current.panels);
+    root.classList.add('elrc-hide-panels');
     window.dispatchEvent(new Event('resize'));
     if (document.body) installButton();
   }
@@ -520,6 +534,7 @@
       followStudyTime(transcript, transcript.list, time);
       transcript.sentences.searching = transcript.searching;
       followStudyTime(transcript.sentences, transcript.list, time);
+      transcript.locate.disabled = !transcript.active;
     }
     if (timeline) followStudyTime(timeline, timeline.track, time, true);
   }
@@ -537,6 +552,10 @@
       search.type = 'search';
       search.placeholder = '搜索逐字稿';
       search.setAttribute('aria-label', '搜索逐字稿');
+      const locate = studyButton('locate', '定位到当前句');
+      locate.classList.add('elrc-transcript-locate');
+      locate.append('定位');
+      locate.disabled = true;
       const copy = studyButton('copy', '复制逐字稿');
       const status = document.createElement('span');
       status.className = 'elrc-study-status';
@@ -551,11 +570,11 @@
       toast.className = 'elrc-transcript-copy-toast';
       toast.setAttribute('role', 'status');
       copyAction.append(copy, toast);
-      actions.append(search, copyAction, status);
+      actions.append(search, locate, copyAction, status);
       panel.append(list);
 
-      state = {list, status, copy, text: '', signature: '', timed: [], sentences: {timed: [], withinParagraph: true}};
-      state.filter = () => {
+      state = {list, status, copy, locate, text: '', signature: '', timed: [], sentences: {timed: [], withinParagraph: true}};
+      state.filter = (refresh = true) => {
         const query = search.value.trim().toLocaleLowerCase();
         if (state.searching && !query) state.follow = true;
         if (state.searching && !query) state.sentences.follow = true;
@@ -566,9 +585,24 @@
           if (!row.hidden) count++;
         }
         status.textContent = query ? `${count} 条结果` : '';
-        refreshStudyProgress(middle);
+        if (refresh) refreshStudyProgress(middle);
       };
       search.addEventListener('input', state.filter);
+      locate.addEventListener('click', () => {
+        if (!state.active) return;
+        if (state.active.hidden) {
+          search.value = '';
+          state.filter(false);
+        }
+        const sentence = state.sentences.active;
+        const target = sentence && state.active.contains(sentence) ? sentence : state.active;
+        const row = target.getBoundingClientRect();
+        const viewport = list.getBoundingClientRect();
+        const offset = row.top - viewport.top - (list.clientHeight - Math.min(row.height, list.clientHeight)) / 2;
+        state.follow = false;
+        state.sentences.follow = false;
+        list.scrollBy({top: offset, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+      });
       let toastTimer;
       let toastAnimation;
       copy.addEventListener('click', async () => {
@@ -1477,18 +1511,21 @@
     if (!source.classList.contains('active')) source.click();
     if (english && english.classList.contains('active')) english.click();
   }
-  function videoCameras() {
+  function videoCameras(readyGroup) {
     const seen = new Set();
+    const frameOptions = readNativeChoices(document.querySelector('.multi_view_player_container .tool_bar .frame .modal'));
     return [...document.querySelectorAll('.player_group .player_item')].flatMap((item, index) => {
       const video = item.querySelector('video');
+      if (readyGroup && (!readyGroup.contains(item) || !video?.readyState || video.error)) return [];
       const source = video?.currentSrc || video?.getAttribute('src') || video?.querySelector('source')?.src;
       if (!source || seen.has(source)) return [];
       seen.add(source);
       // Hidden cameras lose their selected label, but keep their original option order.
       const originalIndex = Number(item.id.match(/player_(\d+)$/)?.[1] ?? index);
       const name = item.querySelector('.screen_select .selected')?.textContent.trim() ||
-        item.querySelectorAll('.screen_select .select_item')[originalIndex]?.textContent.trim() || `机位 ${index + 1}`;
-      return [{id: item.id, item, video, source, name}];
+        item.querySelectorAll('.screen_select .select_item')[originalIndex]?.textContent.trim() ||
+        frameOptions[originalIndex]?.label || `机位 ${index + 1}`;
+      return [{id: item.id || `elrc-camera-${index}`, item, video, source, name}];
     });
   }
   function createToolbarPopover(toolbar, text, id) {
@@ -1548,9 +1585,14 @@
     panel.hidden = true;
     pictureSettingsByMiddle.set(middle, panel);
     middle.append(panel);
-    const state = {enabled: true, mainId: '', floatId: '', x: 1, y: 0, width: 0, sizing: 'fit', fixedWidth: 0, customized: false};
+    const initialLayout = {mainName: '', floatName: '', x: 1, y: 0, width: 0, cropX: 0, cropY: 0};
+    let state;
+    let courseKey;
+    let rememberLayout;
+    let layoutRevision = 0;
     let group;
     let floatItem;
+    let floatRatio = 16 / 9;
     let handle;
     let drag;
     let signature = '';
@@ -1559,6 +1601,54 @@
     let swapOnClick = false;
     let nativeMain;
     let nativeFloat;
+    const unit = (value, fallback) => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+    const cropAmount = value => Number.isFinite(value) ? Math.round(Math.max(0, Math.min(25, value)) * 2) / 2 : 0;
+    const screenCamera = camera => /屏幕|课件/.test(camera.name);
+    const videoRatio = video => video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+    const croppedRatio = video => videoRatio(video) * (1 - state.cropX / 50) / (1 - state.cropY / 50);
+
+    function layoutKey() {
+      // The route identifies the course. The query identifies an individual lesson.
+      const course = location.pathname.match(/^\/learn\/videoreview\/([^/]+)\/?$/)?.[1];
+      return course && `elrc:pip:${course}`;
+    }
+
+    function loadLayout() {
+      const key = layoutKey();
+      const remember = current.rememberPictureInPicture;
+      if (state && key === courseKey && remember === rememberLayout) return;
+      if (!state || key !== courseKey) {
+        state = {enabled: true, mainId: '', floatId: '', sizing: 'fit', fixedWidth: 0, ...initialLayout};
+        drag = null;
+        swapOnClick = false;
+        handle?.classList.remove('elrc-dragging');
+      }
+      courseKey = key;
+      rememberLayout = remember;
+      const revision = ++layoutRevision;
+      if (!key || !remember) return;
+      readStorage(key, data => {
+        if (revision !== layoutRevision || !middle.isConnected || key !== layoutKey()) return;
+        const saved = data[key];
+        if (!saved || typeof saved !== 'object') return;
+        for (const field of ['mainName', 'floatName']) {
+          if (typeof saved[field] === 'string') state[field] = saved[field];
+        }
+        for (const field of ['x', 'y', 'width']) state[field] = unit(saved[field], initialLayout[field]);
+        state.cropX = cropAmount(saved.cropX);
+        state.cropY = cropAmount(saved.cropY);
+        refreshFocusMode();
+      });
+    }
+
+    function saveLayout() {
+      layoutRevision++;
+      if (!courseKey || !rememberLayout || courseKey !== layoutKey()) return;
+      const layout = Object.fromEntries(Object.keys(initialLayout).map(field => [field, state[field]]));
+      layout.mainName ||= mainSelect.selectedOptions[0]?.textContent || '';
+      layout.floatName ||= floatSelect.selectedOptions[0]?.textContent || '';
+      writeStorage({[courseKey]: layout});
+    }
     const mode = document.createElement('div');
     mode.className = 'elrc-layout-options';
     mode.setAttribute('role', 'group');
@@ -1588,6 +1678,30 @@
     }
     const mainSelect = cameraSelect('主画面');
     const floatSelect = cameraSelect('小窗');
+    const cropFields = document.createElement('div');
+    cropFields.className = 'elrc-screen-crop';
+    const cropSliders = [['cropX', '左右各裁剪'], ['cropY', '上下各裁剪']].map(([field, title]) => {
+      const label = document.createElement('label');
+      label.append(title);
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.className = 'elrc-adjust-slider';
+      slider.min = '0';
+      slider.max = '25';
+      slider.step = '0.5';
+      slider.setAttribute('aria-label', `屏幕画面${title}`);
+      const value = document.createElement('output');
+      label.append(slider, value);
+      cropFields.append(label);
+      slider.addEventListener('input', () => {
+        layoutRevision++;
+        state[field] = slider.valueAsNumber;
+        refreshFocusMode();
+      });
+      slider.addEventListener('change', saveLayout);
+      return {field, slider, value};
+    });
+    fields.append(cropFields);
     const sizing = cameraSelect('视频大小');
     sizing.parentElement.classList.add('elrc-size-field');
     for (const [value, text] of [['fit', '适应窗口'], ['fixed', '固定宽度']]) {
@@ -1631,7 +1745,7 @@
         parseFloat(getComputedStyle(host).marginBottom);
       const controlSpace = current.wide ? Math.min(116, (viewportBottom - area.top) * 0.23) : 0;
       const availableHeight = Math.max(1, viewportBottom - naturalTop - bottomSpacing - controlSpace);
-      const ratio = mainVideo.videoWidth && mainVideo.videoHeight ? mainVideo.videoWidth / mainVideo.videoHeight : 16 / 9;
+      const ratio = mainVideo.closest('.elrc-crop-screen') ? croppedRatio(mainVideo) : videoRatio(mainVideo);
       const width = state.sizing === 'fixed' ? Math.min(host.clientWidth, state.fixedWidth || host.clientWidth) : host.clientWidth;
       const height = Math.floor(Math.min(width / ratio, availableHeight));
       const root = document.documentElement;
@@ -1640,10 +1754,11 @@
     }
     function positionFloat() {
       positionFrame = 0;
-      if (!state.enabled || !group || !floatItem) return;
+      if (!middle.isConnected || !state.enabled || !group) return;
       fitMainPlayer();
+      if (!floatItem) return;
       const {clientWidth: widthAvailable, clientHeight: heightAvailable} = group;
-      const maxWidth = Math.max(64, Math.min(widthAvailable - 32, (heightAvailable - 104) * 16 / 9));
+      const maxWidth = Math.max(64, Math.min(widthAvailable - 32, (heightAvailable - 104) * floatRatio));
       const minWidth = Math.min(140, maxWidth);
       const width = Math.max(minWidth, Math.min(maxWidth, state.width ? state.width * widthAvailable : Math.min(widthAvailable * 0.25, 360)));
       floatItem.style.setProperty('--elrc-float-width', `${width}px`);
@@ -1657,8 +1772,9 @@
       if (!positionFrame) positionFrame = requestAnimationFrame(positionFloat);
     }
     function exchange() {
-      state.customized = true;
-      [state.mainId, state.floatId] = [state.floatId, state.mainId];
+      state.mainName = floatSelect.selectedOptions[0]?.textContent || '';
+      state.floatName = mainSelect.selectedOptions[0]?.textContent || '';
+      saveLayout();
       refreshFocusMode();
     }
     function attachHandle(camera) {
@@ -1701,6 +1817,7 @@
         if (!drag || drag.id !== event.pointerId) return;
         event.preventDefault(); event.stopPropagation();
         if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 3) return;
+        if (!drag.moved) layoutRevision++;
         drag.moved = true;
         swapOnClick = false;
         const bounds = group.getBoundingClientRect();
@@ -1710,15 +1827,15 @@
           const fromLeft = drag.corner.includes('w');
           const fromTop = drag.corner.includes('n');
           const dx = (event.clientX - drag.x) * (fromLeft ? -1 : 1);
-          const dy = (event.clientY - drag.y) * (fromTop ? -1 : 1) * 16 / 9;
+          const dy = (event.clientY - drag.y) * (fromTop ? -1 : 1) * floatRatio;
           const change = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
           const anchorX = fromLeft ? drag.left + drag.width : drag.left;
           const anchorY = fromTop ? drag.top + drag.height : drag.top;
           const horizontalRoom = fromLeft ? anchorX - margin : bounds.width - anchorX - margin;
           const verticalRoom = fromTop ? anchorY - margin : bounds.height - anchorY - 88;
-          const maxWidth = Math.max(64, Math.min(horizontalRoom, verticalRoom * 16 / 9));
+          const maxWidth = Math.max(64, Math.min(horizontalRoom, verticalRoom * floatRatio));
           const width = Math.max(Math.min(140, maxWidth), Math.min(maxWidth, drag.width + change));
-          const height = width * 9 / 16;
+          const height = width / floatRatio;
           const left = fromLeft ? anchorX - width : anchorX;
           const top = fromTop ? anchorY - height : anchorY;
           state.width = width / bounds.width;
@@ -1742,7 +1859,11 @@
         swapOnClick = false;
         if (shouldSwap) exchange();
       }, dragOptions);
-      const endDrag = () => { drag = null; handle?.classList.remove('elrc-dragging'); };
+      const endDrag = () => {
+        if (drag?.moved) saveLayout();
+        drag = null;
+        handle?.classList.remove('elrc-dragging');
+      };
       floatItem.addEventListener('pointerup', endDrag, dragOptions);
       floatItem.addEventListener('pointercancel', () => {
         swapOnClick = false;
@@ -1755,6 +1876,7 @@
         const step = event.shiftKey ? 0.1 : 0.025;
         state.x = Math.max(0, Math.min(1, state.x + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0)));
         state.y = Math.max(0, Math.min(1, state.y + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0)));
+        saveLayout();
         positionFloat();
       });
       floatItem.append(handle);
@@ -1769,7 +1891,8 @@
           event.preventDefault(); event.stopPropagation();
           const width = floatItem.getBoundingClientRect().width;
           const direction = ['ArrowRight','ArrowUp'].includes(event.key) ? 1 : -1;
-          state.width = (width + direction * 16) / group.getBoundingClientRect().width;
+          state.width = unit((width + direction * 16) / group.getBoundingClientRect().width, state.width);
+          saveLayout();
           positionFloat();
         });
         floatItem.append(grip);
@@ -1777,24 +1900,25 @@
     }
     const resizeObserver = new ResizeObserver(schedulePosition);
     refreshFocusMode = () => {
-      const cameras = videoCameras();
+      if (!middle.isConnected) return;
+      loadLayout();
+      // A lesson can have fewer feeds than its DOM slots. Re-evaluate on metadata
+      // and errors, without changing the user's saved camera preferences.
       const nextGroup = document.querySelector('.player_group');
+      const cameras = nextGroup ? videoCameras(nextGroup) : [];
       if (nextGroup !== group) {
         resizeObserver.disconnect(); group = nextGroup;
         if (group) resizeObserver.observe(group);
       }
-      if (!state.customized) {
-        state.mainId = (cameras.find(camera => /屏幕|课件/.test(camera.name)) || cameras[0])?.id || '';
-        state.floatId = (cameras.find(camera => camera.id !== state.mainId && /近景/.test(camera.name)) ||
-          cameras.find(camera => camera.id !== state.mainId))?.id || '';
-      }
-      if (!cameras.some(camera => camera.id === state.mainId)) {
-        state.mainId = (cameras.find(camera => /屏幕|课件/.test(camera.name)) || cameras[0])?.id || '';
-      }
-      if (!cameras.some(camera => camera.id === state.floatId && camera.id !== state.mainId)) {
-        state.floatId = (cameras.find(camera => camera.id !== state.mainId && /近景/.test(camera.name)) ||
-          cameras.find(camera => camera.id !== state.mainId))?.id || '';
-      }
+      const preferredFloat = cameras.find(camera => camera.name === state.floatName);
+      const otherCameras = cameras.filter(camera => camera !== preferredFloat);
+      const main = cameras.find(camera => camera.name === state.mainName) || otherCameras.find(screenCamera) ||
+        otherCameras[0] || preferredFloat;
+      const alternatives = cameras.filter(camera => camera !== main);
+      const small = alternatives.includes(preferredFloat) ? preferredFloat :
+        alternatives.find(camera => /近景/.test(camera.name)) || alternatives[0];
+      state.mainId = main?.id || '';
+      state.floatId = small?.id || '';
       const nativeMenu = document.querySelector('.multi_view_player_container .tool_bar .frame .modal');
       if (nativeMenu && !nativeMenu.querySelector('.elrc-focus-native-menu')) {
         const controls = document.createElement('div');
@@ -1819,28 +1943,47 @@
       mainSelect.value = state.mainId; floatSelect.value = state.floatId;
       if (nativeMain) nativeMain.value = state.mainId;
       if (nativeFloat) nativeFloat.value = state.floatId;
-      const active = state.enabled && available;
+      const focus = state.enabled && Boolean(main);
+      const active = focus && available;
       original.setAttribute('aria-pressed', String(!active));
       floating.setAttribute('aria-pressed', String(active));
       floating.disabled = !available;
       fields.hidden = !active; swap.hidden = !active;
+      cropFields.hidden = !cameras.some(screenCamera);
+      for (const {field, slider, value} of cropSliders) {
+        if (slider.value !== String(state[field])) slider.value = String(state[field]);
+        const percentage = `${state[field]}%`;
+        if (value.textContent !== percentage) value.textContent = percentage;
+      }
       sizing.value = state.sizing;
       widthLabel.hidden = state.sizing !== 'fixed';
       if (document.activeElement !== widthInput) widthInput.value = String(state.fixedWidth || Math.round(group?.clientWidth || 960));
       status.hidden = available;
       const statusText = available ? '' : '加载两个机位后可开启小窗';
       if (status.textContent !== statusText) status.textContent = statusText;
-      document.documentElement.classList.toggle('elrc-focus-mode', active);
-      panel.dataset.mode = active ? '画中画' : '多视图';
-      for (const camera of cameras) {
-        camera.item.classList.toggle('elrc-focus-main', active && camera.id === state.mainId);
-        camera.item.classList.toggle('elrc-focus-float', active && camera.id === state.floatId);
+      document.documentElement.classList.toggle('elrc-focus-mode', focus);
+      panel.dataset.mode = active ? '画中画' : focus ? '单画面' : '多视图';
+      for (const item of group?.querySelectorAll(':scope > .player_item') || []) {
+        item.classList.toggle('elrc-focus-main', focus && item === main.item);
+        item.classList.toggle('elrc-focus-float', active && item === small.item);
+        if (item !== main?.item && item !== small?.item) item.classList.remove('elrc-crop-screen');
+      }
+      for (const camera of [main, small].filter(Boolean)) {
+        const cropEnabled = Boolean(active && screenCamera(camera) && (state.cropX || state.cropY));
+        camera.item.classList.toggle('elrc-crop-screen', cropEnabled);
+        if (cropEnabled) {
+          camera.item.style.setProperty('--elrc-crop-x', `${state.cropX}%`);
+          camera.item.style.setProperty('--elrc-crop-y', `${state.cropY}%`);
+          camera.item.style.setProperty('--elrc-keep-x', 1 - state.cropX / 50);
+          camera.item.style.setProperty('--elrc-keep-y', 1 - state.cropY / 50);
+          camera.item.style.setProperty('--elrc-crop-ratio', videoRatio(camera.video));
+        }
       }
       if (active) {
-        const main = cameras.find(camera => camera.id === state.mainId);
-        const small = cameras.find(camera => camera.id === state.floatId);
-        const ratio = main.video.videoWidth && main.video.videoHeight ? `${main.video.videoWidth} / ${main.video.videoHeight}` : '16 / 9';
+        const ratio = main.item.classList.contains('elrc-crop-screen') ? croppedRatio(main.video) : videoRatio(main.video);
         document.documentElement.style.setProperty('--elrc-focus-ratio', ratio);
+        floatRatio = small.item.classList.contains('elrc-crop-screen') ? croppedRatio(small.video) : 16 / 9;
+        small.item.style.setProperty('--elrc-float-ratio', floatRatio);
         attachHandle(small);
         const name = handle.querySelector('.elrc-float-name');
         if (name.textContent !== small.name) name.textContent = small.name;
@@ -1850,17 +1993,23 @@
         handle?.remove();
         floatItem?.querySelectorAll('.elrc-float-resize').forEach(corner => corner.remove());
         handle = null; floatItem = null;
+        if (focus) schedulePosition();
       }
     };
     function changeCamera(target, value) {
-      state.customized = true;
+      const cameras = videoCameras(group);
+      const camera = cameras.find(item => item.id === value);
+      if (!camera) return;
+      const main = cameras.find(item => item.id === state.mainId)?.name || '';
+      const small = cameras.find(item => item.id === state.floatId)?.name || '';
       if (target === 'main') {
-        if (value === state.floatId) state.floatId = state.mainId;
-        state.mainId = value;
+        state.mainName = camera.name;
+        state.floatName = value === state.floatId ? main : small;
       } else {
-        if (value === state.mainId) state.mainId = state.floatId;
-        state.floatId = value;
+        state.mainName = value === state.mainId ? small : main;
+        state.floatName = camera.name;
       }
+      saveLayout();
       refreshFocusMode();
     }
     original.addEventListener('click', () => { state.enabled = false; refreshFocusMode(); });
@@ -1870,7 +2019,12 @@
     mainSelect.addEventListener('change', () => changeCamera('main', mainSelect.value));
     floatSelect.addEventListener('change', () => changeCamera('float', floatSelect.value));
     swap.addEventListener('click', exchange);
-    document.addEventListener('loadedmetadata', refreshFocusMode, true);
+    for (const type of ['loadedmetadata', 'emptied', 'error']) {
+      document.addEventListener(type, event => {
+        if (event.target instanceof HTMLVideoElement && event.target.matches(recordingSelector)) refreshFocusMode();
+      }, true);
+    }
+    window.addEventListener('popstate', () => { if (middle.isConnected) refreshFocusMode(); });
     document.addEventListener('fullscreenchange', schedulePosition);
     window.addEventListener('resize', schedulePosition);
     window.visualViewport?.addEventListener('resize', schedulePosition);
@@ -2035,6 +2189,7 @@
     exit: "<path d=\"M8 3v3a2 2 0 0 1-2 2H3\" /><path d=\"M21 8h-3a2 2 0 0 1-2-2V3\" /><path d=\"M3 16h3a2 2 0 0 1 2 2v3\" /><path d=\"M16 21v-3a2 2 0 0 1 2-2h3\" />",
     previous: "<path d=\"m15 18-6-6 6-6\" />",
     next: "<path d=\"m9 18 6-6-6-6\" />",
+    locate: "<circle cx=\"12\" cy=\"12\" r=\"7\" /><circle cx=\"12\" cy=\"12\" r=\"2\" /><path d=\"M12 2v3m0 14v3M2 12h3m14 0h3\" />",
     copy: "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\" /><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />",
     speed: "<path d=\"m12 14 4-4\" /><path d=\"M3.34 19a10 10 0 1 1 17.32 0\" />",
     audio: "<path d=\"M2 10v3\" /><path d=\"M6 6v11\" /><path d=\"M10 3v18\" /><path d=\"M14 8v7\" /><path d=\"M18 5v13\" /><path d=\"M22 10v3\" />",
@@ -2136,20 +2291,28 @@
     menu.className = 'elrc-playback-menu';
     menu.setAttribute('aria-label', '播放设置');
     menu.hidden = true;
+    const flyout = document.createElement('section');
+    flyout.className = 'elrc-playback-menu elrc-settings-flyout';
+    flyout.hidden = true;
     const feedback = document.createElement('div');
     feedback.className = 'elrc-player-feedback';
     feedback.setAttribute('role', 'status');
     feedback.hidden = true;
-    controls.append(seekTrack, row, menu);
+    controls.append(seekTrack, row, menu, flyout);
     row.append(leading, clock, trailing);
 
     const controller = new AbortController();
     const events = {signal: controller.signal};
     let view = '';
     let origin;
+    let hoverOpened = false;
+    let hoverCloseTimer;
+    let hoverSubmenuTimer;
+    let flyoutAnchor;
     let mountedPicture;
     let nativePopup;
     let refreshChoices;
+    let refreshSettingsValues;
     let lastAudio;
     let feedbackTimer;
     let feedbackAnimation;
@@ -2259,32 +2422,49 @@
     }
 
     function closeMenu(restoreFocus = false) {
+      clearTimeout(hoverCloseTimer);
+      clearTimeout(hoverSubmenuTimer);
+      hoverOpened = false;
       clearMenuContent();
+      hideFlyout();
+      refreshSettingsValues = null;
       view = '';
       menu.hidden = true;
+      menu.classList.remove('elrc-menu-with-flyout');
       for (const button of row.querySelectorAll('[aria-expanded="true"]')) button.setAttribute('aria-expanded', 'false');
       if (restoreFocus) origin?.focus({preventScroll: true});
       origin = null;
     }
 
-    function makeMenuPage(id, title, back) {
+    function hideFlyout() {
+      flyout.hidden = true;
+      flyoutAnchor?.removeAttribute('aria-expanded');
+      flyoutAnchor = null;
+    }
+
+    function makeMenuPage(id, title, back, surface = menu) {
       const motion = !view ? 'enter' : id === 'settings' ? 'back' : 'forward';
       clearMenuContent();
-      const header = document.createElement('div');
-      header.className = 'elrc-menu-header';
-      if (back) {
-        const button = makeButton(header, 'previous', '返回', back);
-        button.classList.add('elrc-menu-back');
-      }
-      const heading = document.createElement('strong');
-      heading.textContent = title;
-      header.append(heading);
+      if (surface === menu) hideFlyout();
       const body = document.createElement('div');
       body.className = 'elrc-menu-body';
-      body.dataset.motion = motion;
-      menu.replaceChildren(header, body);
-      menu.dataset.view = id;
-      menu.hidden = false;
+      body.dataset.motion = surface === flyout ? 'enter' : motion;
+      surface.replaceChildren(body);
+      if (title) {
+        const header = document.createElement('div');
+        header.className = 'elrc-menu-header';
+        if (back) {
+          const button = makeButton(header, 'previous', '返回', back);
+          button.classList.add('elrc-menu-back');
+        }
+        const heading = document.createElement('strong');
+        heading.textContent = title;
+        header.append(heading);
+        surface.prepend(header);
+      }
+      surface.dataset.view = id;
+      surface.hidden = false;
+      surface.setAttribute('aria-label', title || '播放速度');
       if (id === 'speed' && origin) {
         const area = controls.getBoundingClientRect();
         const trigger = origin.getBoundingClientRect();
@@ -2294,19 +2474,48 @@
       view = id;
       const top = Math.max(0, player.getBoundingClientRect().top);
       const available = controls.getBoundingClientRect().top - top - 8;
-      menu.style.setProperty('--elrc-menu-room', `${Math.max(96, available)}px`);
+      surface.style.setProperty('--elrc-menu-room', `${Math.max(96, available)}px`);
       return body;
     }
 
-    function beginMenu(button, viewId, show) {
-      if (origin === button && view === viewId) {
+    function beginMenu(button, show, hover = false) {
+      if (origin === button) {
+        if (hover) return;
         closeMenu();
         return;
       }
       closeMenu();
       origin = button;
+      hoverOpened = hover;
       button.setAttribute('aria-expanded', 'true');
-      show();
+      show(!hover);
+    }
+
+    function closeHoverMenuSoon(event) {
+      if (event.pointerType !== 'mouse' || !hoverOpened) return;
+      const next = event.relatedTarget;
+      if (next instanceof Node && (origin?.contains(next) || menu.contains(next) || flyout.contains(next))) return;
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        if (!hoverOpened || menu.querySelector(':focus-visible') || flyout.querySelector(':focus-visible')) return;
+        closeMenu();
+        hideControls();
+      }, 260);
+    }
+
+    function makeMenuTrigger(icon, label, show) {
+      const button = makeButton(trailing, icon, label, trigger => beginMenu(trigger, show));
+      button.setAttribute('aria-expanded', 'false');
+      button.addEventListener('pointerenter', event => {
+        if (event.pointerType !== 'mouse' || current.menuOpenMode !== 'hover') return;
+        clearTimeout(hoverCloseTimer);
+        beginMenu(button, show, true);
+        showControls();
+      });
+      button.addEventListener('pointerleave', event => {
+        if (origin === button) closeHoverMenuSoon(event);
+      });
+      return button;
     }
 
     function showUnavailable(body, message = '暂无可用选项') {
@@ -2375,13 +2584,20 @@
       return '';
     }
 
-    function showSettings(focusItem) {
+    function showSettings(focusItem, focus = true) {
+      menu.classList.toggle('elrc-menu-with-flyout', hoverOpened);
       const body = makeMenuPage('settings', '播放设置');
       const entries = [];
       for (const item of settingPages) {
-        const entry = makeButton(body, item.icon, item.name, () => showSetting(item));
+        const entry = makeButton(body, item.icon, item.name, button => showSetting(item, button, true));
         entry.classList.add('elrc-menu-row');
         entry.dataset.setting = item.id;
+        entry.addEventListener('pointerenter', event => {
+          if (!hoverOpened || event.pointerType !== 'mouse') return;
+          clearTimeout(hoverSubmenuTimer);
+          hoverSubmenuTimer = setTimeout(() => showSetting(item, entry, false), 120);
+        });
+        entry.addEventListener('pointerleave', () => clearTimeout(hoverSubmenuTimer));
         const text = document.createElement('span');
         text.textContent = item.name;
         const value = document.createElement('small');
@@ -2391,19 +2607,25 @@
         entry.append(text, value, arrow);
         entries.push({id: item.id, entry, value});
       }
-      refreshChoices = () => {
+      refreshSettingsValues = () => {
         for (const {id, value} of entries) {
           const text = settingsValue(id);
           if (value.textContent !== text) value.textContent = text;
         }
       };
-      refreshChoices();
-      (entries.find(entry => entry.id === focusItem) || entries[0])?.entry.focus({preventScroll: true});
+      refreshSettingsValues();
+      if (focus) (entries.find(entry => entry.id === focusItem) || entries[0])?.entry.focus({preventScroll: true});
     }
 
-    function showSetting(item) {
-      const back = () => showSettings(item.id);
-      const body = makeMenuPage(item.id, item.name, back);
+    function showSetting(item, entry, focus) {
+      clearTimeout(hoverSubmenuTimer);
+      const side = hoverOpened;
+      if (side && flyoutAnchor === entry) {
+        if (focus) flyout.querySelector('button')?.focus({preventScroll: true});
+        return;
+      }
+      const surface = side ? flyout : menu;
+      const body = makeMenuPage(item.id, item.name, side ? undefined : () => showSettings(item.id), surface);
       if (item.id === 'layout' || item.id === 'camera' && getPictureSettings(middle)?.dataset.mode === '画中画') {
         const section = getPictureSettings(middle);
         if (!section) showUnavailable(body, '画面模式正在加载');
@@ -2417,7 +2639,16 @@
       } else {
         renderNativePage(body, item.selector, item.id);
       }
-      menu.querySelector('.elrc-menu-back')?.focus({preventScroll: true});
+      if (side) {
+        flyoutAnchor?.removeAttribute('aria-expanded');
+        flyoutAnchor = entry;
+        entry.setAttribute('aria-expanded', 'true');
+        const bottom = Math.min(menu.getBoundingClientRect().bottom,
+          Math.max(Math.max(0, player.getBoundingClientRect().top) + 6, entry.getBoundingClientRect().top) + flyout.offsetHeight);
+        flyout.style.right = `${menu.offsetWidth + 16}px`;
+        flyout.style.bottom = `${controls.getBoundingClientRect().top - bottom}px`;
+      }
+      if (focus) surface.querySelector('button')?.focus({preventScroll: true});
     }
 
     function renderNativePage(body, selector, id) {
@@ -2486,7 +2717,7 @@
       refreshChoices();
     }
 
-    function showCaptions() {
+    function showCaptions(focus) {
       const body = makeMenuPage('captions', '字幕');
       renderNativePage(body, '.text_track', 'captions');
       const adjustment = document.createElement('label');
@@ -2512,7 +2743,7 @@
       adjustment.append(title, value, slider);
       body.append(adjustment);
       const selected = body.querySelector('[aria-checked="true"]') || body.querySelector('.elrc-menu-choice');
-      (selected || menu.querySelector('.elrc-menu-back'))?.focus({preventScroll: true});
+      if (focus) selected?.focus({preventScroll: true});
     }
 
     function selectedCaption(choices = nativeChoices('.text_track')) {
@@ -2539,12 +2770,12 @@
       if (selectedRate() === rate) notify(`播放速度 ${rate}×`);
     }
 
-    function showSpeed() {
-      const body = makeMenuPage('speed', '播放速度');
+    function showSpeed(focus) {
+      const body = makeMenuPage('speed');
       body.setAttribute('role', 'radiogroup');
       body.setAttribute('aria-label', '播放速度');
       const buttons = speedRates.map(rate => ({
-        rate, option: makeChoice(body, rate === 1 ? '1× 正常' : `${rate}×`, () => chooseRate(rate)),
+        rate, option: makeChoice(body, `${rate}×`, () => chooseRate(rate)),
       }));
       refreshChoices = () => {
         for (const {rate, option} of buttons) {
@@ -2553,7 +2784,7 @@
         }
       };
       refreshChoices();
-      (body.querySelector('[aria-checked="true"]') || body.querySelector('.elrc-menu-choice'))?.focus({preventScroll: true});
+      if (focus) (body.querySelector('[aria-checked="true"]') || body.querySelector('.elrc-menu-choice'))?.focus({preventScroll: true});
     }
 
     function applyImageAdjustments() {
@@ -2625,6 +2856,7 @@
     }
 
     function synchronizeMenu() {
+      refreshSettingsValues?.();
       refreshChoices?.();
       synchronizeMarkers();
       const rate = `${selectedRate()}×`;
@@ -2740,13 +2972,17 @@
     volumeControl.addEventListener('pointerenter', () => volumeControl.classList.add('elrc-volume-open'));
     volumeControl.addEventListener('pointerleave', () => volumeControl.classList.remove('elrc-volume-open'));
 
-    const captions = makeButton(trailing, 'captions', '字幕', button => beginMenu(button, 'captions', showCaptions));
-    const speed = makeButton(trailing, null, '播放速度', button => beginMenu(button, 'speed', showSpeed));
+    const captions = makeMenuTrigger('captions', '字幕', showCaptions);
+    const speed = makeMenuTrigger(null, '播放速度', showSpeed);
     speed.classList.add('elrc-speed-button');
-    makeButton(trailing, 'settings', '播放设置', button => {
-      if (origin === button) closeMenu();
-      else beginMenu(button, 'settings', showSettings);
-    }).setAttribute('aria-expanded', 'false');
+    makeMenuTrigger('settings', '播放设置', focus => showSettings(undefined, focus));
+    for (const surface of [menu, flyout]) {
+      surface.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse') clearTimeout(hoverCloseTimer);
+      });
+      surface.addEventListener('pointerleave', closeHoverMenuSoon);
+    }
+    document.addEventListener('elrc-menu-mode-change', () => closeMenu(), events);
     const root = document.documentElement;
     let layoutAnimations = [];
 
@@ -2815,6 +3051,7 @@
       stopLayoutAnimations();
       closeMenu();
       const inertNodes = [];
+      const pictureSettings = getPictureSettings(middle);
       const host = player.closest('.player_box_container');
       if (host) {
         host.style.setProperty('--elrc-web-host-height', `${host.getBoundingClientRect().height}px`);
@@ -2823,7 +3060,8 @@
       // Keep focus in the player while the web viewport is occupied.
       for (let branch = player; branch && branch !== document.body; branch = branch.parentElement) {
         for (const sibling of branch.parentElement?.children || []) {
-          if (sibling === branch || !(sibling instanceof HTMLElement) || sibling.inert) continue;
+          // The hidden picture settings move into the player when their menu opens.
+          if (sibling === branch || sibling === pictureSettings || !(sibling instanceof HTMLElement) || sibling.inert) continue;
           sibling.inert = true;
           inertNodes.push(sibling);
         }
@@ -2860,8 +3098,6 @@
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       else player.requestFullscreen().catch(() => {});
     });
-    captions.setAttribute('aria-expanded', 'false');
-    speed.setAttribute('aria-expanded', 'false');
 
     function hideControls() {
       if (scrubbing || view || controls.querySelector(':focus-visible') || controls.matches(':hover')) return;
@@ -2925,9 +3161,10 @@
     }, events);
     player.addEventListener('keydown', event => {
       if (!view) return;
-      if (['ArrowDown', 'ArrowUp'].includes(event.key) && menu.contains(event.target) &&
+      const surface = flyout.contains(event.target) ? flyout : menu;
+      if (['ArrowDown', 'ArrowUp'].includes(event.key) && surface.contains(event.target) &&
           !event.target.closest('input,select,textarea')) {
-        const choices = [...menu.querySelectorAll('.elrc-menu-choice, .elrc-menu-row')];
+        const choices = [...surface.querySelectorAll('.elrc-menu-choice, .elrc-menu-row')];
         if (!choices.length) return;
         event.preventDefault();
         event.stopPropagation();
@@ -2939,7 +3176,13 @@
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      if (settingPages.some(item => item.id === view)) showSettings(view);
+      if (!flyout.hidden) {
+        const entry = flyoutAnchor;
+        clearMenuContent();
+        hideFlyout();
+        view = 'settings';
+        entry?.focus({preventScroll: true});
+      } else if (settingPages.some(item => item.id === view)) showSettings(view);
       else closeMenu(true);
       hideControls();
     });
@@ -3162,4 +3405,4 @@
   setInterval(() => { if (current.wide) buildDirectory(); }, 60000);
   const start = () => { setupResume(); installButton(); new MutationObserver(installButton).observe(document.body, { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
-})();
+});

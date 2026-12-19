@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逐字稿自动保存 · 宽屏助手</title>
+<link rel="stylesheet" href="popup.css">
+<link rel="stylesheet" href="sync.css">
+<body>
+<header><img src="icons/icon-128.png" width="38" alt=""><h1>逐字稿自动保存</h1></header>
+<p>每天北京时间 22:00 检查新课次。请保持 Chrome 运行并登录 ELRC，错过检查会在下次启动时补查。</p>
+<div class="heading"><h2>添加课程</h2><button id="refresh">重新查找</button></div>
+<p>打开要同步的各门课的任意一节回放，再点「重新查找」。绑定后可关闭回放页。首次会补存缺少的逐字稿，已有同名文件会跳过。同步时会短暂打开静音后台标签页。</p>
+<section>
+<div id="available"></div>
+<button id="bind" hidden>选择公共目录，按课程分文件夹</button>
+</section>
+<div class="heading"><h2>已绑定课程</h2><button id="run">全部同步</button></div>
+<div id="list"></div>
+<p id="notice" role="status"></p>
+<template id="record"><section><strong></strong><p></p><button class="grant">重新授权</button> <button class="remove">停止同步并解绑</button></section></template>
+<script src="sync-db.js"></script>
+<script src="sync.js"></script>
+</body></html>
