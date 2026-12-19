@@ -2,32 +2,66 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="popup.css">
   <title>ELRC 宽屏助手</title>
 </head>
 <body>
-<div class="panel">
-  <header>
-    <img src="icons/icon-128.png" alt="" width="36" height="36">
+  <header class="brand">
     <h1>宽屏助手</h1>
-    <label class="master-switch">启用 <input id="enabled" type="checkbox" role="switch" aria-label="启用宽屏助手"></label>
+    <img src="icons/icon-128.png" alt="" width="52" height="52">
   </header>
   <main>
-    <fieldset id="preferences">
-    <label>隐藏播放水印 <input id="watermark" type="checkbox" role="switch"></label>
-    <label>自动折叠顶部导航 <input id="autoHideHeader" type="checkbox" role="switch"></label>
-    <label>按课程记忆画中画布局 <input id="rememberPictureInPicture" type="checkbox" role="switch"></label>
-    <label>菜单展开方式
-      <span class="menu-select"><select id="menuOpenMode">
-        <option value="hover">悬停展开</option>
-        <option value="click">点击展开</option>
-      </select></span>
-    </label>
-    <button id="sync">逐字稿自动保存 <span>›</span></button>
-    </fieldset>
+    <form id="settings">
+      <label class="switch-row master">
+        在 ELRC 启用
+        <input id="enabled" type="checkbox" role="switch" disabled>
+      </label>
+      <fieldset id="preferences" disabled>
+        <label class="switch-row">
+          首页直达我的课程
+          <input id="quickCourses" type="checkbox" role="switch">
+        </label>
+        <label class="switch-row">
+          隐藏播放水印
+          <input id="watermark" type="checkbox" role="switch">
+        </label>
+        <label class="switch-row">
+          自动折叠顶部导航
+          <input id="autoHideHeader" type="checkbox" role="switch">
+        </label>
+        <label class="switch-row">
+          按课程记忆画中画布局
+          <input id="rememberPictureInPicture" type="checkbox" role="switch">
+        </label>
+        <fieldset class="menu-mode">
+          <legend>菜单展开方式</legend>
+          <div class="segments">
+            <label><input type="radio" name="menuOpenMode" value="hover"><span>悬停展开</span></label>
+            <label><input type="radio" name="menuOpenMode" value="click"><span>点击展开</span></label>
+          </div>
+        </fieldset>
+        <footer>
+          <button id="courses" type="button" title="在新标签页打开我的课程">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="4"/>
+              <path d="M10 9v6l5-3z" fill="currentColor"/>
+            </svg>
+            我的课程
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
+          </button>
+          <button id="sync" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h6"/>
+            </svg>
+            逐字稿自动保存
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+          </button>
+        </footer>
+      </fieldset>
+    </form>
   </main>
-</div>
   <script src="popup.js"></script>
 </body>
 </html>

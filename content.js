@@ -426,8 +426,12 @@
           if (!watchedInVisit && position === 0) return;
           watchedInVisit = true;
           lastSaved = now;
+          const title = document.querySelector('.header_title .title_text');
+          const course = courseName(title);
+          const term = title?.querySelector('.course_info')?.textContent
+            .match(/20\d\d\s*[-–—]\s*20\d\d\s*[-–—]\s*\d/)?.[0].replace(/\D/g, '') || '';
           writeStorage({
-            [currentKey]: {position, duration: video.duration, completed: position >= video.duration - 10, updatedAt: now}
+            [currentKey]: {course, term, position, duration: video.duration, completed: position >= video.duration - 10, updatedAt: now}
           });
         };
         video.addEventListener('timeupdate', () => save());
@@ -2218,11 +2222,16 @@
     return min < 60 ? `${min}:${sec}` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}:${sec}`;
   }
 
+  function courseName(title) {
+    const breadcrumb = title?.querySelector('.breadcrumb_nav');
+    return (breadcrumb?.querySelector('.course_node') || breadcrumb)?.textContent.trim().replace(/[>›»＞\s]+$/, '') || '';
+  }
+
   function updateCurrentLesson(middle) {
     const title = middle.querySelector('.header_title .title_text');
     if (!title) return;
     const breadcrumb = title.querySelector('.breadcrumb_nav');
-    const course = (breadcrumb?.querySelector('.course_node') || breadcrumb)?.textContent.trim().replace(/[>›»＞\s]+$/, '');
+    const course = courseName(title);
     if (course) {
       let heading = title.querySelector(':scope > .elrc-course-heading');
       if (!heading) {

@@ -1,17 +1,24 @@
-const defaults = { enabled: true, watermark: true, autoHideHeader: false, rememberPictureInPicture: true, menuOpenMode: 'hover' };
+const defaults = { enabled: true, quickCourses: true, watermark: true, autoHideHeader: false, rememberPictureInPicture: true, menuOpenMode: 'hover' };
+const settings = document.getElementById('settings');
 const preferences = document.getElementById('preferences');
-chrome.storage.local.get(defaults, settings => {
+
+chrome.storage.local.get(defaults, values => {
   for (const [key, initial] of Object.entries(defaults)) {
-    const control = document.getElementById(key);
-    if (typeof initial === 'boolean') control.checked = Boolean(settings[key]);
-    else control.value = settings[key];
+    const control = settings.elements.namedItem(key);
+    if (typeof initial === 'boolean') control.checked = Boolean(values[key]);
+    else control.value = values[key] === 'click' ? 'click' : 'hover';
   }
-  preferences.disabled = settings.enabled === false;
+  preferences.disabled = values.enabled === false;
+  settings.elements.namedItem('enabled').disabled = false;
 });
-for (const [key, initial] of Object.entries(defaults)) {
-  document.getElementById(key).addEventListener('change', ({target}) => {
-    if (key === 'enabled') preferences.disabled = !target.checked;
-    chrome.storage.local.set({[key]: typeof initial === 'boolean' ? target.checked : target.value});
-  });
-}
+
+settings.addEventListener('change', ({target}) => {
+  const key = target.name || target.id;
+  if (key === 'enabled') preferences.disabled = !target.checked;
+  chrome.storage.local.set({[key]: target.type === 'checkbox' ? target.checked : target.value});
+});
+
+document.getElementById('courses').onclick = () => {
+  if (!preferences.disabled) chrome.tabs.create({ url: 'https://elrc.shanghaitech.edu.cn/learn/?elrcEntry=courses' });
+};
 document.getElementById('sync').onclick = () => chrome.runtime.openOptionsPage();

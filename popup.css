@@ -1,126 +1,173 @@
 :root {
   color-scheme: light dark;
-  --background: light-dark(#fff, #101010);
-  --surface: light-dark(#f6f6f6, #202020);
-  --text: light-dark(#161616, #f1f1f1);
-  --line: light-dark(#ddd, #3d3d3d);
-  --switch-off: light-dark(#c4c4c4, #575757);
-  --accent: light-dark(#bd0030, #ed2452);
+  --brand: #b12e39;
+  --banner: linear-gradient(112deg, #751a28 10%, #b12e39 100%);
+  --paper: #fffdfc;
+  --ink: #2b1e21;
+  --muted: #6c5e60;
+  --line: #e9dfe0;
+  --wash: #f3eeee;
+  --tint: #f9dcde;
+  --tint-ink: #901e2b;
+  --track: #887e80;
+  --focus: #b12e39;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: #d33c4d;
+    --banner: linear-gradient(112deg, #571522 10%, #952432 100%);
+    --paper: #1c1819;
+    --ink: #faf1f2;
+    --muted: #c9babc;
+    --line: #443639;
+    --wash: #302729;
+    --tint: #692833;
+    --tint-ink: #ffe7ea;
+    --track: #756a6d;
+    --focus: #ff9ba4;
+  }
 }
 
 * { box-sizing: border-box; }
 
 body {
-  width: 320px;
+  width: 336px;
   margin: 0;
-  background: transparent;
-  color: var(--text);
-  font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.45 "DM Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
 }
 
-.panel {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  overflow: hidden;
-  background: var(--background);
-}
-
-header {
+.brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 2px 4px 12px;
+  justify-content: space-between;
+  padding: 16px 20px;
+  background: var(--banner);
+  color: #fff9f7;
 }
 
-h1 { margin: 0; font-size: 17px; font-weight: 700; }
+.brand h1 { margin: 0; font-size: 32px; line-height: 1; letter-spacing: -1px; font-weight: 680; }
+.brand img { display: block; padding: 5px; border-radius: 12px; background: #fffafa; }
 
-fieldset {
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-}
+main { padding: 16px 20px 0; }
+fieldset, legend { min-width: 0; margin: 0; padding: 0; border: 0; }
+#preferences { margin-top: 16px; padding-top: 13px; border-top: 1px solid var(--line); }
+#preferences:disabled { opacity: .55; }
+#preferences:disabled :is(label, input, button) { cursor: default; }
 
-label {
+.switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 46px;
+  min-height: 25px;
+  font-weight: 650;
   cursor: pointer;
 }
 
-label + label { border-top: 1px solid var(--line); }
+.master { font-size: 16px; }
+.switch-row + .switch-row { margin-top: 13px; }
 
-.master-switch {
-  margin-inline-start: auto;
-  min-height: 36px;
-  gap: 8px;
-}
-
-fieldset:disabled { opacity: .55; }
-fieldset:disabled :is(label,input,select) { cursor: default; }
-
-input {
+input[type="checkbox"] {
   appearance: none;
-  flex: none;
-  position: relative;
-  width: 36px;
-  height: 21px;
   margin: 0;
+  padding: 3px;
+  width: 36px;
+  height: 22px;
+  flex: none;
+  background: var(--track);
   border: 0;
-  border-radius: 999px;
-  background: var(--switch-off);
-  cursor: pointer;
+  border-radius: 16px;
+  cursor: inherit;
 }
 
-input::after {
+input[type="checkbox"]::before {
   content: "";
-  position: absolute;
-  inset: 3px auto auto 3px;
-  width: 15px;
-  height: 15px;
+  display: block;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #fff;
-  transition: transform 150ms ease;
+  background: white;
+  box-shadow: 0 1px 2px #0003;
 }
 
-input:checked { background: var(--accent); }
-input:checked::after { transform: translateX(15px); }
-input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+input[type="checkbox"]:checked { background: var(--brand); }
+input[type="checkbox"]:checked::before { transform: translateX(14px); }
 
-select {
-  appearance: none;
-  width: 116px;
-  padding: 6px 28px 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--background);
-  color: inherit;
+.menu-mode { margin-top: 16px; }
+.menu-mode legend { margin-bottom: 8px; font-weight: 650; }
+.segments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  background: var(--wash);
+  border-radius: 10px;
+}
+.segments label { position: relative; cursor: pointer; }
+.segments input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.segments span {
+  display: block;
+  padding: 6px 0;
+  border-radius: 7px;
+  text-align: center;
+  color: var(--muted);
+}
+.segments input:checked + span {
+  background: var(--tint);
+  color: var(--tint-ink);
+  font-weight: 700;
+  box-shadow: 0 1px 3px #4b0e1826;
+}
+.segments label:hover input:enabled + span { color: var(--ink); }
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+footer button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 0;
+  border: none;
+  background: none;
+  color: var(--muted);
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
-
-.menu-select { position: relative; flex: none; }
-.menu-select::after {
-  content: "";
-  position: absolute;
-  inset: 50% 12px auto auto;
-  width: 6px;
-  height: 6px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-70%) rotate(45deg);
-  pointer-events: none;
+footer button:enabled:hover { color: var(--tint-ink); }
+footer svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.9;
 }
+footer svg:last-child { width: 12px; height: 12px; stroke-width: 2.6; }
 
-select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-
-@media (prefers-reduced-motion: reduce) {
-  input::after { transition: none; }
+:focus-visible, .segments input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
-#sync { width:100%; padding:10px 0; display:flex; align-items:center; justify-content:space-between; background:none; border:0; border-top:1px solid var(--line); color:inherit; font:inherit; cursor:pointer }
-#sync span { font-size:20px; line-height:1; margin-right:6px }
+@media (prefers-reduced-motion: no-preference) {
+  input[type="checkbox"]::before { transition: transform 140ms ease; }
+}
+@media (forced-colors: active) {
+  .segments input:checked + span { outline: 2px solid Highlight; }
+  input[type="checkbox"] { appearance: auto; }
+  input[type="checkbox"]::before { display: none; }
+}

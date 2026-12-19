@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ELRC 宽屏助手",
-  "version": "2.24.1",
-  "description": "为上海科技大学课程回放提供更宽敞的布局和可选的水印隐藏。",
+  "version": "2.27.1",
+  "description": "直达上海科技大学的课程与课次，继续观看上次的回放，使用宽屏播放器和逐字稿。",
   "permissions": [
     "storage",
     "clipboardWrite",
@@ -12,6 +12,18 @@
     "https://elrc.shanghaitech.edu.cn/learn/videoreview/*"
   ],
   "content_scripts": [
+    {
+      "matches": [
+        "https://elrc.shanghaitech.edu.cn/learn",
+        "https://elrc.shanghaitech.edu.cn/learn/",
+        "https://elrc.shanghaitech.edu.cn/learn/?*",
+        "https://elrc.shanghaitech.edu.cn/learn/course/preview/spoc/*",
+        "https://elrc.shanghaitech.edu.cn/unifiedplatform/*"
+      ],
+      "css": ["entry.css", "detail.css"],
+      "js": ["detail.js", "entry.js"],
+      "run_at": "document_idle"
+    },
     {
       "matches": [
         "https://elrc.shanghaitech.edu.cn/learn/videoreview/*"
