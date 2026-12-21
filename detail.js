@@ -122,6 +122,23 @@ function enhanceCourseDetail(signal, helpers) {
     style.textContent = reviewStyles();
     doc.head.append(style);
     let current = null, pending = 0;
+    // Normalize only a plain room label. Keep a real, selectable text node
+    // and never restore over an update made by the workbench.
+    const venues = new Map();
+    function labelVenues(review) {
+      for (const [node, {clean}] of venues) {
+        if (!node.isConnected || node.data !== clean) venues.delete(node);
+      }
+      for (const item of review.querySelectorAll('.review_info section li')) {
+        const node = item.firstChild;
+        if (item.childNodes.length !== 1 || node.nodeType !== Node.TEXT_NODE) continue;
+        const raw = node.data;
+        const clean = raw.replace(/教学中心教学中心(?=\s*\d)/g, '教学中心');
+        if (clean === raw) continue;
+        venues.set(node, {raw, clean});
+        node.data = clean;
+      }
+    }
     const resize = new ResizeObserver(() => {
       if (!current?.isConnected) return;
       const height = Math.ceil(current.getBoundingClientRect().height);
@@ -138,16 +155,21 @@ function enhanceCourseDetail(signal, helpers) {
         box.classList.toggle('elrc-review-frame', !!current);
       }
       if (!review) return;
+      labelVenues(review);
       const menu = review.querySelector('.review_menu');
       if (!menu) return;
       for (const week of menu.querySelectorAll(':scope > .ant-menu-submenu')) labelWeek(week);
       const header = review.querySelector('.review_header');
-      if (header && !header.querySelector('.elrc-week-sort') && menu.children.length > 1) {
+      const previousSort = header?.querySelector('.elrc-week-sort');
+      if (menu.children.length < 2) {
+        previousSort?.remove();
+        review.classList.remove('elrc-reverse');
+      } else if (header && !previousSort) {
         const sort = doc.createElement('button');
         sort.type = 'button';
         sort.className = 'elrc-week-sort';
         sort.textContent = '周次倒序';
-        sort.setAttribute('aria-pressed', 'false');
+        sort.setAttribute('aria-pressed', String(review.classList.contains('elrc-reverse')));
         sort.onclick = () => {
           const desc = review.classList.toggle('elrc-reverse');
           sort.setAttribute('aria-pressed', String(desc));
@@ -177,6 +199,10 @@ function enhanceCourseDetail(signal, helpers) {
         doc.querySelectorAll('.elrc-reverse').forEach(node => node.classList.remove('elrc-reverse'));
         doc.querySelectorAll('[data-elrc-date]').forEach(node => delete node.dataset.elrcDate);
         doc.querySelectorAll('[data-elrc-range]').forEach(node => delete node.dataset.elrcRange);
+        for (const [node, {raw, clean}] of venues) {
+          if (node.data === clean) node.data = raw;
+        }
+        venues.clear();
       },
     };
   }
@@ -276,21 +302,24 @@ function enhanceCourseDetail(signal, helpers) {
       background: var(--r-paper);
       margin: 0;
     }
-    .out-layout-wrapper .course-review-contanier { height: auto; }
+    .out-layout-wrapper .course-review-contanier { height: auto !important; }
     .course-review-contanier .course_review {
-      display: grid;
+      display: grid !important;
       grid-template-columns: auto minmax(0, 1fr) auto;
       gap: 0 18px;
       align-items: center;
-      width: 100%; min-width: 0; height: auto; min-height: 0;
+      width: 100%; min-width: 0; height: auto !important; min-height: 0;
+      overflow: visible !important;
       box-sizing: border-box;
       padding: 17px 22px 8px;
       background: var(--r-paper);
       color: var(--r-ink);
       font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    .course_review > .review_header, .course_review > .review_main { display: contents; }
-    .course_review > .ant-divider, .course_review .review_info > .ant-divider { display: none; }
+    /* Both wrappers must flatten together. The workbench re-applies flex on
+       main and hides the header at small frame widths, even on desktop. */
+    .course_review > .review_header, .course_review > .review_main { display: contents !important; }
+    .course_review > .ant-divider, .course_review .review_info > .ant-divider { display: none !important; }
     .course_review .review_header h2 {
       grid-area: 1 / 1;
       color: var(--r-ink); margin: 0; font: 650 18px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -298,8 +327,8 @@ function enhanceCourseDetail(signal, helpers) {
     .course_review .review_main .review_info {
       grid-area: 1 / 2;
       display: flex; flex-wrap: wrap; gap: 4px 14px;
-      min-width: 0; width: auto;
-      border: 0; margin: 0; padding: 0;
+      min-width: 0; width: auto !important; max-width: none;
+      border: 0 !important; margin: 0 !important; padding: 0 !important;
     }
     .course_review .review_info section { display: flex; gap: 5px; align-items: center; min-width: 0; }
     .course_review .review_info section:has(ul:empty),
@@ -338,16 +367,17 @@ function enhanceCourseDetail(signal, helpers) {
     .course_review .elrc-week-sort:is(:hover,[aria-pressed=true]) {
       color: var(--r-accent); background: var(--r-tint); border-color: transparent;
     }
+    .course_review .elrc-week-sort[aria-pressed=true]::before { transform: scaleY(-1); }
     .course_review .review_main .review_videomenu {
       grid-area: 2 / 1 / auto / -1;
-      min-width: 0; width: auto; border: 0; padding: 0;
-      margin: 15px 0 0; overflow: visible;
+      min-width: 0; width: 100% !important; max-width: none; box-sizing: border-box;
+      border: 0 !important; padding: 0 !important; margin: 15px 0 0 !important; overflow: visible !important;
     }
     .course_review .review_videomenu .review_menu {
       display: flex;
       flex-direction: column;
       width: 100%; margin: 0; padding: 0;
-      color: var(--r-ink); background: transparent; border: 0;
+      color: var(--r-ink); background: transparent; border: 0 !important;
       overflow: visible;
     }
     .course_review.elrc-reverse .review_menu { flex-direction: column-reverse; }
@@ -395,16 +425,21 @@ function enhanceCourseDetail(signal, helpers) {
       content: "暂无课次"; color: var(--r-muted); font-size: 13px; line-height: 1.5; padding-left: 14px;
     }
     .course_review .review_menu .ant-menu-sub > li.ant-menu-item {
-      flex: 1 1 184px; max-width: calc(50% - 5px); min-width: 0; width: auto;
-      margin: 0 !important; padding: 0 14px !important; height: 43px; line-height: 1.5;
+      flex: 1 1 206px; min-width: min(100%, 206px); max-width: calc(50% - 5px); width: auto;
+      display: flex; align-items: center; min-height: 43px; height: auto; line-height: 1.5;
+      margin: 0 !important; padding: 9px 14px !important;
       border: 0; border-radius: 9px; box-sizing: border-box;
       background: var(--r-control); color: var(--r-ink);
     }
     .course_review .review_menu .ant-menu-sub > li.ant-menu-item::after { display: none; }
-    .course_review .review_menu .ant-menu-item .ant-menu-title-content { min-width: 0; width: 100%; }
-    .course_review .review_menu .ant-menu-item .week_info > div:first-child {
-      display: inline-flex; gap: 10px; align-items: center; font-weight: 600;
+    .course_review .review_menu .ant-menu-item .ant-menu-title-content {
+      min-width: 0; width: 100%; white-space: normal; overflow-wrap: anywhere;
     }
+    .course_review .review_menu .ant-menu-item .week_info { flex-wrap: wrap; row-gap: 2px; }
+    .course_review .review_menu .ant-menu-item .week_info > div:first-child {
+      display: inline-flex; gap: 8px; align-items: center; font-weight: 600;
+    }
+    .course_review .review_menu .ant-menu-item .week_info .anticon + span { margin-left: 0; }
     .course_review .review_menu .ant-menu-item .week_info > div + div { font-size: 13px; font-weight: 400; }
     .course_review .review_menu .ant-menu-item .week_info .anticon {
       font-size: 16px; margin: 0; color: var(--r-accent) !important;
@@ -421,13 +456,15 @@ function enhanceCourseDetail(signal, helpers) {
     @media (max-width: 865px) {
       .course_review .review_menu > .ant-menu-submenu { grid-template-columns: 132px minmax(0, 1fr); gap: 12px; }
       .course_review .review_menu .ant-menu-submenu-title .week_info { flex-direction: column; align-items: start; gap: 2px; }
-      .course_review .review_menu .ant-menu-item .week_info { gap: 8px; }
-      .course_review .review_menu .ant-menu-sub > li.ant-menu-item { padding: 0 10px !important; }
+      .course_review .review_menu .ant-menu-item .week_info { column-gap: 8px; }
+      .course_review .review_menu .ant-menu-sub > li.ant-menu-item {
+        flex-basis: 190px; min-width: min(100%, 190px); padding-inline: 10px !important;
+      }
     }
     @media (max-width: 600px) {
       .course-review-contanier .course_review { padding: 14px 14px 6px; }
-      .course_review .review_main .review_info { grid-area: 2 / 1 / auto / -1; margin-top: 6px; }
-      .course_review .review_main .review_videomenu { grid-row: 3; margin-top: 10px; }
+      .course_review .review_main .review_info { grid-area: 2 / 1 / auto / -1; margin-top: 6px !important; }
+      .course_review .review_main .review_videomenu { grid-row: 3; margin-top: 10px !important; }
       .course_review .review_menu > .ant-menu-submenu { grid-template-columns: 1fr; gap: 3px; padding: 6px 0 11px; }
       .course_review .review_menu .ant-menu-submenu-title .week_info { flex-direction: row; align-items: center; gap: 10px; }
       .course_review .review_menu .ant-menu-sub > li.ant-menu-item { max-width: 100%; }

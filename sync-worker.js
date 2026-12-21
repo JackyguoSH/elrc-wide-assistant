@@ -123,7 +123,14 @@ chrome.storage.onChanged.addListener((changes,area) => {
   if (area === 'local' && changes.enabled?.newValue === true) schedule();
 });
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
-  if (sender.url?.split('#')[0] !== chrome.runtime.getURL('sync.html') || msg.type !== 'syncNow') return;
+  if (sender.url?.split('#')[0] !== chrome.runtime.getURL('sync.html')) return;
+  if (msg?.type === 'syncStatus') {
+    respond({running:Boolean(running)});
+    return;
+  }
+  if (msg?.type !== 'syncNow') return;
   respond({started:!running});
   run();
 });
+
+importScripts('update.js');

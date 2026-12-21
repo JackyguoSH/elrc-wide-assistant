@@ -1,6 +1,6 @@
 /* Only the current class list owns the tab bar. Ant keeps inactive panes mounted. */
 :is(.uf-learn-layout-content, .learn_course_container):has(.ant-tabs-tabpane-active .elrc-course-list),
-.elrc-course-list, .elrc-detail {
+.elrc-course-list, .elrc-detail, .elrc-learn-nav {
   color-scheme: light;
   --elrc-red: #ac283b;
   --elrc-accent: #a22236;
@@ -15,9 +15,12 @@
   --elrc-track: #e5e6eb;
   --elrc-success: #175638;
   --elrc-warn: #713709;
+  --elrc-canvas: #f5f5f7;
+  --elrc-caption: #70717b;
 }
 :is(.uf-learn-layout-content, .learn_course_container):has(.ant-tabs-tabpane-active .elrc-course-grid[data-elrc-theme="dark"]),
-.elrc-course-list:has(.elrc-course-grid[data-elrc-theme="dark"]), .elrc-detail[data-elrc-theme="dark"] {
+.elrc-course-list:has(.elrc-course-grid[data-elrc-theme="dark"]), .elrc-detail[data-elrc-theme="dark"],
+.elrc-learn-nav[data-elrc-theme="dark"] {
   color-scheme: dark;
   --elrc-red: #bd3047;
   --elrc-accent: #ff93a3;
@@ -32,6 +35,8 @@
   --elrc-track: #4b5054;
   --elrc-success: #88c9ad;
   --elrc-warn: #ffc588;
+  --elrc-canvas: #131416;
+  --elrc-caption: #999ea8;
 }
 html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   background: var(--darkreader-neutral-background, #181a1b);
@@ -48,14 +53,14 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
 ),
 .elrc-course-grid [data-elrc-cover] :is(.college, .college > *, .semester > *),
 .elrc-course-grid :is(.elrc-continue-info, .elrc-continue-info > *, .cd_course_body, .course_title, .teacher_box, .teacher, .teacher a,
-  .bottom_tips_wrap, .class-teaching, .date, .status_box .status, .homework_wrap),
+  .bottom_tips_wrap, .bottom_tips .tag > span, .class-teaching, .date, .status_box .status, .homework_wrap),
 :is(.elrc-course-grid, .elrc-detail) :is(.elrc-motif, .elrc-motif path),
 .elrc-detail .elrc-tile > :is(strong, span) {
   background-color: transparent !important;
 }
 .elrc-course-list .stu_course_filter :is(.ant-btn > span, .ant-select-selection-item, .anticon, svg, use, path),
 .elrc-course-grid [data-elrc-cover] :is(.college > *, .semester > *),
-.elrc-course-grid :is(.status_box .status, .teacher, .homework_wrap > *),
+.elrc-course-grid :is(.status_box .status, .teacher, .bottom_tips .tag > span, .homework_wrap > *),
 .elrc-detail .elrc-tile > :is(strong, span) {
   color: inherit !important;
 }
@@ -67,30 +72,183 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   box-shadow: none;
 }
 .elrc-course-list .stu_course_filter .ant-select-arrow { border-color: currentColor !important; }
-.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part
-  .ant-menu-item-selected :is(.ant-menu-title-content, a, svg, use, path, .anticon) {
-  background-color: transparent !important;
-  color: var(--elrc-accent) !important;
+.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part:not(.elrc-learn-nav) {
+  & :is(.ant-menu-item-selected, .ant-menu-item:hover) :is(.ant-menu-title-content, a, .menu-item-text, svg, use, path, .anticon) {
+    background-color: transparent !important;
+    color: var(--elrc-accent) !important;
+  }
+  & .ant-menu-item-selected { background: var(--elrc-hover) !important; font-weight: 600; }
+  & .ant-menu-item a::before { background-color: transparent !important; }
+  & .ant-menu-item::after { border: 0; }
 }
-.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part.expand_on .ant-menu-inline > .ant-menu-item {
-  width: calc(100% - 24px);
-  margin-inline: 12px;
-  padding-left: 12px !important;
-  border-radius: 9px;
+
+/* Use the native menu as a single tab stop. Its item labels stay in the
+   accessibility tree when the sidebar is reduced to icons. */
+.uf-learn-layout-content > .uf-learn-left-part.elrc-learn-nav {
+  --nav-inset: 14px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: clamp(184px, 15vw, 212px) !important;
+  padding: 16px 12px 12px;
+  border-right: 1px solid var(--elrc-line) !important;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  transition: none;
+  font: 500 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  & > * { flex: none; }
+  & .elrc-nav-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 5px 10px var(--nav-inset);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .07em;
+    color: var(--elrc-caption) !important;
+    background-color: transparent !important;
+  }
+  & .elrc-nav-toggle {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    padding: 0;
+    background: transparent !important;
+    color: var(--elrc-muted) !important;
+    cursor: pointer;
+  }
+  & > .ant-menu-inline {
+    margin: 0 0 20px;
+    padding: 0;
+    width: 100%;
+    border: 0;
+    background: transparent !important;
+  }
+  & .ant-menu-inline > .ant-menu-item,
+  & .elrc-nav-home {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 42px !important;
+    line-height: 42px;
+    margin: 0 0 4px !important;
+    padding: 0 var(--nav-inset) !important;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--elrc-muted) !important;
+    background: transparent !important;
+    transition: none;
+  }
+  & .ant-menu-item::after { display: none; }
+  & .ant-menu-title-content { flex: 1; }
+  & .ant-menu-item a, & .elrc-nav-home {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-decoration: none;
+  }
+  & .ant-menu-item a::before { background: transparent !important; }
+  & .ant-menu-item a > .menu-item-text {
+    margin: 0 !important;
+    font: inherit;
+    white-space: nowrap;
+  }
+  & .ant-menu-item a > .anticon {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0 !important;
+    margin: 0;
+    width: 20px;
+    height: 20px;
+  }
+  & .anticon:has(.elrc-learn-icon) > svg:not(.elrc-learn-icon) { display: none !important; }
+  & svg.elrc-learn-icon {
+    display: block;
+    width: 20px;
+    height: 20px;
+    flex: none;
+    pointer-events: none;
+    fill: none !important;
+    stroke: currentColor !important;
+    stroke-width: 1.85;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  & .elrc-nav-toggle svg { width: 18px; height: 18px; }
+  & .ant-menu-item-selected svg[data-label="我的课程"] { fill: currentColor !important; stroke-width: 1; }
+  & :is(.ant-menu-title-content, .ant-menu-item a, .menu-item-text, .anticon, .elrc-nav-head > span,
+    .elrc-nav-home > span, svg, use, path) {
+    transition: none;
+    background-color: transparent !important;
+    color: inherit !important;
+  }
+  & :is(.elrc-nav-toggle, .elrc-nav-home, .ant-menu-item):hover {
+    background: var(--elrc-control) !important;
+    color: var(--elrc-ink) !important;
+  }
+  & .ant-menu-inline > .ant-menu-item.ant-menu-item-selected {
+    background: var(--elrc-hover) !important;
+    color: var(--elrc-accent) !important;
+    font-weight: 650;
+  }
+  & :is(.elrc-nav-toggle, .elrc-nav-home, .ant-menu-item, .ant-menu):focus-visible {
+    outline: 2px solid var(--elrc-accent);
+    outline-offset: -2px;
+  }
+  /* Anchor the break to the message item even if the school changes the order. */
+  & .ant-menu-inline > .ant-menu-item:has([data-label="消息通知"]) {
+    position: relative;
+    overflow: visible;
+    margin-top: 62px !important;
+    &::before {
+      content: "个人中心" / "";
+      position: absolute;
+      inset: -42px var(--nav-inset) auto;
+      border-top: 1px solid var(--elrc-line) !important;
+      padding-top: 14px;
+      color: var(--elrc-caption) !important;
+      font: 600 12px/18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      letter-spacing: .07em;
+      pointer-events: none;
+    }
+  }
+  & .elrc-nav-home {
+    margin-top: auto !important;
+    color: var(--elrc-muted) !important;
+    font-size: 13px;
+    &::after { content: "↗" / ""; margin-left: auto; font-size: 16px; }
+  }
+  &.elrc-compact {
+    --nav-inset: 0px;
+    width: 69px !important;
+    & .elrc-nav-head { margin-inline: 0; justify-content: center; }
+    & .elrc-nav-head > span, & .elrc-nav-home::after { display: none; }
+    & .elrc-nav-toggle svg { transform: scaleX(-1); }
+    & .elrc-nav-home, & .ant-menu-item a { justify-content: center; }
+    & .menu-item-text, & .elrc-nav-home > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & .ant-menu-inline > .ant-menu-item:has([data-label="消息通知"]) {
+      margin-top: 29px !important;
+      &::before { content: ""; inset: -15px 9px auto; padding: 0; }
+    }
+  }
 }
-.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part .ant-menu-item-selected {
-  background: var(--elrc-hover) !important;
-  font-weight: 600;
+.uf-learn-layout-content:has(> .elrc-learn-nav):has(.ant-tabs-tabpane-active .elrc-course-list) {
+  background: var(--elrc-canvas) !important;
 }
-.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part :is(.ant-menu-item-selected, .ant-menu-item:hover) a {
-  color: var(--elrc-accent) !important;
-}
-.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part .ant-menu-item a::before {
-  background-color: transparent !important;
-}
-.uf-learn-layout-content:has(.ant-tabs-tabpane-active .elrc-course-list) .uf-learn-left-part .ant-menu-item::after {
-  border: 0;
-}
+.elrc-learn-nav:has(> .elrc-nav-home) ~ .uf-learn-right-part .elrc-shelf-title a { display: none; }
+
 .learn_course_container:has(.ant-tabs-tabpane-active .elrc-course-list) {
   padding: 19px clamp(16px, 2vw, 32px) 0;
   border-radius: 16px;
@@ -256,7 +414,6 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
 }
 .elrc-course-grid .elrc-continue {
   flex: 1 0 min(100%, 276px);
-  max-width: 440px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -271,6 +428,7 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   color: var(--elrc-ink) !important;
   text-decoration: none;
 }
+.elrc-course-grid .elrc-continue:only-child { max-width: 520px; }
 .elrc-course-grid .elrc-continue:hover { background: var(--elrc-hover) !important; }
 .elrc-course-grid .elrc-play {
   display: grid;
@@ -314,7 +472,7 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   background: var(--elrc-accent) !important;
 }
 
-/* The site still handles all navigation, teacher links, and hover actions. */
+/* The site still handles course navigation and teacher links. */
 .learn_course_container .elrc-course-grid > .cd_course_container {
   display: flex;
   position: relative;
@@ -348,6 +506,14 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   flex: none;
 }
 .elrc-course-grid .img-container > a { display: block; height: 100%; cursor: pointer; }
+.elrc-course-grid .spoc_box .cb_option_btns > .elrc-skip-action,
+.elrc-course-grid .spoc_box .cb_option_btns:not(:has(> :not(.elrc-skip-action))) {
+  display: none !important;
+}
+/* Keep the faculty in place on native photo covers as well. */
+.elrc-course-grid .spoc_box:not([data-elrc-cover]) .img-container:not(:has(.cb_opt_item:not(.elrc-skip-action))) .semester {
+  bottom: 0;
+}
 .elrc-course-grid .img-container .status_box.elrc-zero { display: none; }
 .elrc-course-grid .my_course_box .img-container .status_box {
   z-index: 1;
@@ -419,7 +585,7 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   text-overflow: ellipsis;
   pointer-events: none;
 }
-.elrc-course-grid .my_course_box[data-elrc-cover]:hover .img-container:has(.cb_option_btns) .semester {
+.elrc-course-grid .my_course_box[data-elrc-cover]:hover .img-container:has(.cb_opt_item:not(.elrc-skip-action)) .semester {
   bottom: -26px;
 }
 .learn_course_container .elrc-course-grid .my_course_box .detail_box {

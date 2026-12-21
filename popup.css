@@ -135,7 +135,7 @@ footer {
   margin-top: 16px;
   border-top: 1px solid var(--line);
 }
-footer button {
+footer button, #about {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -147,8 +147,11 @@ footer button {
   font-size: 12px;
   cursor: pointer;
 }
-footer button:enabled:hover { color: var(--tint-ink); }
-footer svg {
+#about { width: 100%; border-top: 1px solid var(--line); }
+#version { margin-left: auto; font-variant-numeric: tabular-nums; }
+#version.new { color: var(--focus); font-weight: 650; }
+footer button:enabled:hover, #about:hover { color: var(--tint-ink); }
+footer svg, #about svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -157,7 +160,7 @@ footer svg {
   stroke-linejoin: round;
   stroke-width: 1.9;
 }
-footer svg:last-child { width: 12px; height: 12px; stroke-width: 2.6; }
+footer svg:last-child, #about svg:last-child { width: 12px; height: 12px; stroke-width: 2.6; }
 
 :focus-visible, .segments input:focus-visible + span {
   outline: 2px solid var(--focus);

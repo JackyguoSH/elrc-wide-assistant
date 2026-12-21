@@ -3,6 +3,7 @@
 
   const origin = 'https://elrc.shanghaitech.edu.cn';
   const coursesURL = origin + '/unifiedplatform/#/learn/mycourse';
+  const originalHome = origin + '/learn/?elrcEntry=home';
   const loginURL = 'https://ids.shanghaitech.edu.cn/authserver/login?service=' + origin + '/unifiedlogin/v1/cas/login';
   const entryKey = 'elrc-wide:entry';
   const shelfSelector = '.learn_course_container .stu_course_list .stu_course_info_wrapper';
@@ -171,7 +172,7 @@
     rendered.set(shelf, signature);
     const row = element('div', 'elrc-shelf-title');
     const homeLink = element('a', '', '原站首页');
-    homeLink.href = origin + '/learn/?elrcEntry=home';
+    homeLink.href = originalHome;
     const courses = element('h2', '', '我的课程');
     if (count) courses.append(element('small', 'elrc-count', count + ' 门'));
     const heading = element('h2', '', '继续观看');
@@ -224,6 +225,10 @@
   ].map(makeLine => Array.from({length: 19}, (_, i) => makeLine(i + 1)).join(' '));
 
   function decorateCard(card) {
+    // The same toolbar can also contain 评价. Its items may load after the cover.
+    for (const item of card.querySelectorAll('.img-container .cb_option_btns > .cb_opt_item')) {
+      item.classList.toggle('elrc-skip-action', /^(退出|统计)$/.test(item.textContent.trim()));
+    }
     const status = card.querySelector('.status_box');
     status?.classList.toggle('elrc-zero', /^已学习\s*0(?:\.0+)?\s*%$/.test(status.textContent.trim()));
     const link = card.querySelector('.img-container > a');
@@ -264,6 +269,115 @@
       if (alpha >= 0.5) return 0.2126 * r + 0.7152 * g + 0.0722 * b < 140 ? 'dark' : 'light';
     }
     return systemDark ? 'dark' : 'light';
+  }
+
+  const navPaths = {
+    '我的课程': 'M5 3h3q2 0 2 2v3q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm11 0h3q2 0 2 2v3q0 2-2 2h-3q-2 0-2-2V5q0-2 2-2ZM5 14h3q2 0 2 2v3q0 2-2 2H5q-2 0-2-2v-3q0-2 2-2Zm11 0h3q2 0 2 2v3q0 2-2 2h-3q-2 0-2-2v-3q0-2 2-2Z',
+    '在线课堂': 'M5 4h14q3 0 3 3v9q0 3-3 3H5q-3 0-3-3V7q0-3 3-3ZM10 8.5l5 3-5 3Z',
+    '我的笔记': 'M7 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3ZM4 18a3 3 0 0 1 3-3h13M9 7h6M9 11h4',
+    '学习统计': 'M3 20h18M5.5 16V10M12 16V4M18.5 16V7',
+    '消息通知': 'M5.5 9a6.5 6.5 0 0 1 13 0c0 3 .6 4.7 2 6.5A1 1 0 0 1 19.7 17H4.3a1 1 0 0 1-.8-1.5c1.4-1.8 2-3.5 2-6.5ZM10 20a2.5 2.5 0 0 0 4 0',
+    '账号管理': 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1',
+    home: 'M3 10l9-7 9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z',
+    panel: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m7-11-3 3 3 3',
+  };
+
+  function navIcon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'elrc-learn-icon');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.dataset.label = name;
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', navPaths[name]);
+    svg.append(path);
+    return svg;
+  }
+
+  // Keep Ant's original items, focus order and click handlers. The narrow
+  // layout already has a drawer controlled by the site.
+  function enhanceLearningNav(signal, compact) {
+    const desktop = window.matchMedia('(min-width: 769px)');
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+    let side, toggle, queued = false;
+    function clean() {
+      if (!side) return;
+      side.classList.remove('elrc-learn-nav', 'elrc-compact');
+      delete side.dataset.elrcTheme;
+      side.querySelectorAll('.elrc-nav-head, .elrc-nav-home, .elrc-learn-icon').forEach(node => node.remove());
+      side = toggle = null;
+    }
+    function setCompact(value) {
+      compact = value;
+      if (!side) return;
+      side.classList.toggle('elrc-compact', compact);
+      toggle.title = compact ? '展开侧栏' : '收起侧栏';
+      toggle.setAttribute('aria-label', toggle.title);
+      toggle.setAttribute('aria-expanded', String(!compact));
+    }
+    function render() {
+      queued = false;
+      if (signal.aborted || !desktop.matches) return clean();
+      const menu = document.querySelector('.uf-learn-layout-content > .uf-learn-left-part.expand_on > .ant-menu-inline');
+      if (!menu?.querySelector('.menu-item-text')) return clean();
+      if (side !== menu.parentElement || !side.classList.contains('elrc-learn-nav') || !side.contains(toggle) ||
+          !menu.nextElementSibling?.classList.contains('elrc-nav-home')) {
+        clean();
+        side = menu.parentElement;
+        side.classList.add('elrc-learn-nav');
+        observer.observe(side, {attributes: true, attributeFilter: ['class', 'data-theme']});
+        const head = element('div', 'elrc-nav-head');
+        toggle = element('button', 'elrc-nav-toggle');
+        toggle.type = 'button';
+        toggle.append(navIcon('panel'));
+        toggle.onclick = () => {
+          setCompact(!compact);
+          chrome.storage.local.set({compactLearnNav: compact});
+        };
+        head.append(element('span', '', '学习空间'), toggle);
+        const home = element('a', 'elrc-nav-home');
+        home.href = originalHome;
+        home.title = '原站首页';
+        home.append(navIcon('home'), element('span', '', home.title));
+        menu.before(head);
+        menu.after(home);
+        setCompact(compact);
+      }
+      const theme = courseTheme(menu, systemDark.matches);
+      if (side.dataset.elrcTheme !== theme) side.dataset.elrcTheme = theme;
+      for (const item of menu.querySelectorAll(':scope > .ant-menu-item')) {
+        const name = item.querySelector('.menu-item-text')?.textContent.trim();
+        const slot = item.querySelector('a > .anticon');
+        const old = slot?.querySelector('.elrc-learn-icon');
+        if (!slot || old?.dataset.label === name) continue;
+        old?.remove();
+        if (Object.hasOwn(navPaths, name)) slot.append(navIcon(name));
+      }
+    }
+    function schedule() {
+      if (queued || signal.aborted) return;
+      queued = true;
+      requestAnimationFrame(render);
+    }
+    const observer = new MutationObserver(changes => {
+      if (desktop.matches && (!side?.isConnected ||
+          changes.some(c => c.type === 'attributes' || side.contains(c.target)))) schedule();
+    });
+    observer.observe(document.body, {subtree: true, childList: true, characterData: true});
+    observer.observe(document.documentElement, {attributes: true, attributeFilter: ['data-darkreader-scheme', 'data-theme']});
+    desktop.addEventListener('change', schedule, {signal});
+    systemDark.addEventListener('change', schedule, {signal});
+    const onChange = (changes, area) => {
+      if (area === 'local' && changes.compactLearnNav) setCompact(!!changes.compactLearnNav.newValue);
+    };
+    chrome.storage.onChanged.addListener(onChange);
+    signal.addEventListener('abort', () => {
+      observer.disconnect();
+      chrome.storage.onChanged.removeListener(onChange);
+      clean();
+    });
+    render();
   }
 
   function enhanceList(signal) {
@@ -348,6 +462,7 @@
       document.querySelectorAll('.elrc-course-list').forEach(list => list.classList.remove('elrc-course-list'));
       document.querySelectorAll('[data-elrc-cover]').forEach(card => delete card.dataset.elrcCover);
       document.querySelectorAll('.elrc-zero').forEach(node => node.classList.remove('elrc-zero'));
+      document.querySelectorAll('.elrc-skip-action').forEach(item => item.classList.remove('elrc-skip-action'));
       document.querySelectorAll('.elrc-shelf, .elrc-classroom-btn, .elrc-motif').forEach(node => node.remove());
     });
     schedule();
@@ -359,7 +474,7 @@
     controller?.abort();
     controller = new AbortController();
     const {signal} = controller;
-    chrome.storage.local.get({enabled: true, quickCourses: true}, ({enabled, quickCourses}) => {
+    chrome.storage.local.get({enabled: true, quickCourses: true, compactLearnNav: false}, ({enabled, quickCourses, compactLearnNav}) => {
       if (signal.aborted || chrome.runtime.lastError || !enabled) return;
       document.addEventListener('click', event => {
         const item = event.target.closest?.('a,button,li,[role="menuitem"]');
@@ -367,6 +482,7 @@
       }, {capture: true, signal});
       if (home) watchHome(signal, quickCourses);
       else if (platform) {
+        if (location.hash.startsWith('#/learn/')) enhanceLearningNav(signal, compactLearnNav);
         if (onList()) enhanceList(signal);
         else if (pending() === 'login' && !page.search && /^(#\/?)?$/.test(location.hash)) {
           mark('courses');

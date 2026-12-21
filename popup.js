@@ -22,3 +22,17 @@ document.getElementById('courses').onclick = () => {
   if (!preferences.disabled) chrome.tabs.create({ url: 'https://elrc.shanghaitech.edu.cn/learn/?elrcEntry=courses' });
 };
 document.getElementById('sync').onclick = () => chrome.runtime.openOptionsPage();
+document.getElementById('about').onclick = () => chrome.tabs.create({url:chrome.runtime.getURL('sync.html#about')});
+
+const currentVersion = chrome.runtime.getManifest().version;
+function showVersion(check) {
+  const label = document.getElementById('version');
+  const available = check?.current === currentVersion && check.available;
+  label.classList.toggle('new', Boolean(available));
+  label.textContent = available ? '↑ 新版本 ' + (check.localVersion || check.version) : 'v' + currentVersion;
+}
+showVersion();
+chrome.storage.local.get('versionCheck', data => showVersion(data.versionCheck));
+chrome.storage.onChanged.addListener((changes,area) => {
+  if (area === 'local' && changes.versionCheck) showVersion(changes.versionCheck.newValue);
+});
