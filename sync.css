@@ -149,7 +149,7 @@ main.wrap { padding: 42px 0 48px; }
 .search input::placeholder { color: var(--muted); }
 .columns, .row {
   display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(144px,20%) minmax(110px,15%) 124px;
+  grid-template-columns: minmax(0,1fr) minmax(144px,20%) minmax(110px,14%) 190px;
   align-items: center;
   gap: 16px;
   padding-inline: 26px;
@@ -183,6 +183,18 @@ main.wrap { padding: 42px 0 48px; }
 .result p:not(:empty) { margin-top: 4px; }
 time { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
 .tools { position: relative; gap: 8px; justify-content: flex-end; }
+.archive {
+  border: 0; min-height: 32px; gap: 4px; padding: 5px 9px;
+  color: var(--accent); background: var(--tint); white-space: nowrap;
+}
+.archive:enabled:hover { background: var(--brand); color: white; }
+#exportProgress:not([hidden]) {
+  display:flex; gap: 12px; align-items: center; padding: 12px 16px; margin-bottom: 18px;
+  border-radius: 12px; background: var(--tint); color: var(--accent); font-size: 13px;
+}
+#exportProgress span { flex: 1; overflow-wrap: anywhere; }
+#exportProgress button { flex: none; padding: 4px; min-height: 28px; background: none; border: none; }
+#exportProgress button:hover { text-decoration: underline; }
 .grant { min-height: 32px; padding: 6px 12px; border-radius: 8px; }
 .grant:enabled:hover, #emptyAction:enabled:hover { color: white; background: var(--brand); }
 .more[aria-expanded=true] { background: var(--field); }
@@ -218,7 +230,11 @@ dialog p { margin-top: 10px; color: var(--muted); line-height: 1.75; overflow-wr
 dialog h3 { margin-top: 20px; }
 dialog h3 + p { margin-top: 5px; }
 dialog .actions { margin-top: 20px; justify-content: flex-end; }
-dialog .discover { justify-content: flex-start; }
+#addDialog { width:min(636px,94vw); }
+.discover input {
+  flex: 1; min-width: 0; height: 38px; padding: 0 12px; color: var(--ink);
+  background: var(--field); border: 1px solid transparent; border-radius: 9px; font-size: 13px;
+}
 #refresh { color: var(--accent); }
 #available { margin-top: 20px; font-size: 13px; padding-block: 20px; border-block: 1px solid var(--line); }
 #available:has(.candidate) { padding-block: 0; }
@@ -279,7 +295,7 @@ label.setting { cursor: pointer; }
 .explanation p { font-size: 13px; margin-top: 6px; line-height: 1.7; }
 
 @media (max-width: 900px) {
-  .columns,.row { padding-inline: 18px; column-gap: 10px; grid-template-columns: minmax(0,1fr) 125px 110px 120px; }
+  .columns,.row { padding-inline: 18px; column-gap: 10px; grid-template-columns: minmax(0,1fr) 125px 110px 185px; }
   .toolbar { padding-inline: 18px; }
   .course { gap: 10px; }
 }
@@ -305,6 +321,12 @@ label.setting { cursor: pointer; }
   .toolbar { gap: 10px; flex-wrap: wrap; }
 }
 @media (max-width: 540px) {
+  .row { grid-template-columns: minmax(0,1fr) auto; grid-template-areas:"course course" "status last" "controls controls"; }
+  .tools { justify-content:flex-start; margin-top:6px; }
+  .tools .more { margin-left:auto; }
+  .tools .menu { right:0; }
+  .discover { gap:6px; }
+  .discover button { padding-inline:10px; }
   nav { margin: 0; order: 1; width: 100%; gap: 24px; }
   .brand { height: 53px; font-size: 16px; }
   .brand img { width: 28px; height: 28px; }

@@ -25,7 +25,7 @@ function showPage() {
   $('aboutPage').hidden = !about;
   $(about ? 'syncLink' : 'aboutLink').removeAttribute('aria-current');
   $(about ? 'aboutLink' : 'syncLink').setAttribute('aria-current','page');
-  document.title = (about ? '关于与更新' : '逐字稿自动保存') + ' · ELRC 宽屏助手';
+  document.title = (about ? '关于与更新' : '逐字稿管理') + ' · ELRC 宽屏助手';
   if (!about) refreshRecords().catch(showError);
 }
 window.addEventListener('hashchange',showPage);
@@ -41,6 +41,7 @@ function updateControls() {
   $('run').querySelector('span').textContent = syncing ? '同步中' : '全部同步';
   $('add').disabled = !enabled || $('refresh').disabled;
   $('emptyAction').disabled = !records.length && !enabled;
+  for (const button of document.querySelectorAll('#list .archive')) button.disabled = !enabled;
 }
 
 async function runNow() {
@@ -123,6 +124,10 @@ function makeRow(record, status) {
     time.title = new Date(record.updated).toLocaleString();
   }
   const needsGrant = status.kind === 'permission';
+  const archive = find('.archive');
+  archive.setAttribute('aria-label','下载「' + record.name + '」整门课逐字稿 ZIP');
+  archive.disabled = !enabled;
+  archive.onclick = () => transcriptExport.start(record, $('exportProgress'));
   find('.grant').hidden = !needsGrant;
   find('.reauthorize').hidden = needsGrant;
   for (const button of row.querySelectorAll('.grant,.reauthorize')) {
@@ -164,9 +169,9 @@ function renderList() {
   const none = !items.length;
   const resolved = onlyIssues && !issues.length;
   $('empty').querySelector('h2').textContent = none ? '还没有绑定课程' : resolved ? '没有需要处理的课程' : '没有匹配的课程';
-  $('empty').querySelector('p').textContent = none ? '打开一节课程回放，选择文件夹后即可自动保存逐字稿。' :
+  $('empty').querySelector('p').textContent = none ? '从本机观看记录中选择课程，下载整门课或开启自动保存。' :
     resolved ? '可以返回查看全部已绑定课程。' : '试试课程名称或保存文件夹的其他关键词。';
-  $('emptyAction').textContent = none ? '添加第一门课' : '查看全部课程';
+  $('emptyAction').textContent = none ? '选择课程' : '查看全部课程';
   $('emptyAction').onclick = () => {
     $('search').value = '';
     onlyIssues = false;
@@ -229,14 +234,16 @@ showPage();
 
   function setBusy(busy) {
     $('refresh').disabled = $('bind').disabled = busy;
+    $('resolve').disabled = $('replayUrl').disabled = busy;
     $('add').disabled = busy || !enabled;
     box.setAttribute('aria-busy', String(busy));
     for (const control of box.querySelectorAll('button, select')) control.disabled = busy;
   }
 
   function updateBulkAction() {
-    $('bind').hidden = !candidates.length;
-    $('bind').textContent = '选择公共文件夹，为 ' + candidates.length + ' 门课分别建目录';
+    const count = candidates.filter(item => item.open).length;
+    $('bind').hidden = count < 2;
+    $('bind').textContent = '为已打开的 ' + count + ' 门课批量开启自动保存';
   }
 
   async function bindCourse({info,format}, root, shared) {
@@ -292,26 +299,60 @@ showPage();
     }
   }
 
-  function addCandidate(info, previous) {
+  function addCandidate(info, previous, source) {
     const row = document.createElement('div');
     row.className = 'candidate';
     const title = document.createElement('strong');
     const count = document.createElement('small');
-    count.textContent = info.slots.length + ' 节';
+    count.textContent = source + (info.slots.length ? ' · ' + info.slots.length + ' 节' : '');
     title.append(info.name, count);
     title.title = info.name;
     const format = document.createElement('select');
     format.setAttribute('aria-label',info.name + ' 文件命名');
-    format.add(new Option('按课次 · L1.md','index'));
-    format.add(new Option('按日期 · 年-月-日.md','date'));
+    format.add(new Option('按课次','index'));
+    format.add(new Option('按日期','date'));
     format.value = previous || 'index';
     const button = document.createElement('button');
-    button.textContent = '选择文件夹';
-    const item = {info,format,row};
+    button.textContent = '自动保存';
+    button.title = '选择文件夹，自动补存逐字稿';
+    const item = {info,format,row,open:source === '已打开'};
     button.onclick = () => chooseFolder([item],false);
-    row.append(title,format,button);
+    const archive = document.createElement('button');
+    archive.className = 'archive';
+    archive.textContent = '下载 ZIP';
+    archive.setAttribute('aria-label', '下载「' + info.name + '」整门课逐字稿 ZIP');
+    archive.onclick = () => {
+      dialog.close();
+      transcriptExport.start({...info,format:format.value}, $('exportProgress'));
+    };
+    row.append(title,format,archive,button);
     box.append(row);
     candidates.push(item);
+    return item;
+  }
+
+  // A local resume entry is only a starting lesson. The worker reads and
+  // validates the current course directory before exporting or saving anything.
+  function seed(url) {
+    if (url.origin !== 'https://elrc.shanghaitech.edu.cn' || url.username || url.password ||
+        url.searchParams.has('elrcTranscriptSync')) throw Error('请使用 ELRC 课程回放链接。');
+    const params = url.searchParams;
+    const current = transcriptExport.slot(params.get('week'),params.get('weekDay'),params.get('realSection'));
+    if (!/^\d{1,3}\|周[一二三四五六日]\|\d{1,2}(?:-\d{1,2})?$/.test(current)) throw Error('回放链接中缺少有效课次。');
+    replay(url.pathname,current,'check');
+    return {path:url.pathname,current,slots:[]};
+  }
+
+  function recent(values) {
+    const results = [];
+    for (const [key, record] of Object.entries(values)) {
+      if (!key.startsWith('resume:/learn/videoreview/') || typeof record?.course !== 'string' || !record.course.trim()) continue;
+      try {
+        const info = seed(new URL(key.slice(7),'https://elrc.shanghaitech.edu.cn'));
+        results.push({...info, name:record.course.trim(), updatedAt:record.updatedAt || 0});
+      } catch { /* Ignore incompatible resume entries. */ }
+    }
+    return results.sort((a,b) => b.updatedAt - a.updatedAt);
   }
 
   async function discover() {
@@ -321,12 +362,14 @@ showPage();
     const previous = new Map(candidates.map(({info,format}) => [courseKey(info.path),format.value]));
     candidates = [];
     updateBulkAction();
-    box.textContent = '正在查找已打开的回放…';
+    box.textContent = '正在读取本机课程…';
     try {
       const tabs = await chrome.tabs.query({url:'https://elrc.shanghaitech.edu.cn/learn/videoreview/*'});
-      const infos = await Promise.all(tabs.map(tab =>
-        chrome.tabs.sendMessage(tab.id,{type:'readCourse',token:null}).catch(() => null)));
-      const seen = new Set((await courses('getAll')).map(c => courseKey(c.path)));
+      const [infos, history, bound] = await Promise.all([
+        Promise.all(tabs.map(tab => chrome.tabs.sendMessage(tab.id,{type:'readCourse',token:null}).catch(() => null))),
+        chrome.storage.local.get(null), courses('getAll')
+      ]);
+      const seen = new Set(bound.map(c => courseKey(c.path)));
       box.replaceChildren();
       for (const info of infos) {
         if (!info?.name || !Array.isArray(info.slots) || !info.slots.includes(info.current)) continue;
@@ -334,9 +377,15 @@ showPage();
         const key = courseKey(info.path);
         if (seen.has(key)) continue;
         seen.add(key);
-        addCandidate(info,previous.get(key));
+        addCandidate(info,previous.get(key),'已打开');
       }
-      if (!candidates.length) box.textContent = '未找到可添加的课程。已绑定的课程不会重复显示。';
+      for (const info of recent(history)) {
+        const key = courseKey(info.path);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        addCandidate(info,previous.get(key),'最近观看');
+      }
+      if (!candidates.length) box.textContent = '本机暂无其他课程。可粘贴回放链接，或在已绑定课程列表直接下载 ZIP。';
       updateBulkAction();
     } catch (e) {
       box.replaceChildren();
@@ -347,11 +396,41 @@ showPage();
   }
 
   $('add').onclick = () => {
+    $('replayUrl').value = '';
     dialog.showModal();
     discover();
   };
+  $('lookup').onsubmit = async event => {
+    event.preventDefault();
+    if ($('refresh').disabled || !enabled) return;
+    const raw = $('replayUrl').value.trim();
+    $('addNotice').textContent = '';
+    setBusy(true);
+    try {
+      const lesson = seed(new URL(raw));
+      const key = courseKey(lesson.path);
+      if ((await courses('getAll')).some(c => courseKey(c.path) === key)) {
+        throw Error('这门课已绑定，可直接在课程列表下载 ZIP。');
+      }
+      let item = candidates.find(c => courseKey(c.info.path) === key);
+      if (!item) {
+        $('addNotice').textContent = '正在读取课次目录…';
+        const result = await chrome.runtime.sendMessage({type:'lookupCourse',path:lesson.path,current:lesson.current});
+        if (!result?.info) throw Error(result?.error || '未能识别回放，请检查链接。');
+        if (!candidates.length) box.replaceChildren();
+        item = addCandidate(result.info,'index','回放链接');
+      }
+      box.prepend(item.row);
+      $('replayUrl').value = '';
+      $('addNotice').textContent = '';
+    } catch (error) {
+      $('addNotice').textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  };
   $('refresh').onclick = discover;
-  $('bind').onclick = () => chooseFolder(candidates,true);
+  $('bind').onclick = () => chooseFolder(candidates.filter(item => item.open),true);
 }
 
 (() => {

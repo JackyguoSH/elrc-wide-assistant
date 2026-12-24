@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>逐字稿自动保存 · ELRC 宽屏助手</title>
+  <title>逐字稿管理 · ELRC 宽屏助手</title>
   <link rel="icon" href="icons/icon-48.png">
   <link rel="stylesheet" href="sync.css">
 </head>
@@ -13,6 +13,7 @@
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 4v6h6M21 20v-6h-6M3 10a9 9 0 0 1 17-2M21 14a9 9 0 0 1-17 2"/></symbol>
     <symbol id="i-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
@@ -28,7 +29,7 @@
     <div class="wrap top">
       <div class="brand"><img src="icons/icon-128.png" alt="" width="34" height="34">ELRC 宽屏助手</div>
       <nav aria-label="扩展设置">
-        <a href="#sync" id="syncLink">自动保存</a>
+        <a href="#sync" id="syncLink">逐字稿</a>
         <a href="#about" id="aboutLink">关于与更新</a>
       </nav>
       <a class="github" href="https://github.com/JackyguoSH/elrc-wide-assistant" target="_blank" rel="noopener noreferrer">GitHub<svg><use href="#i-out"/></svg></a>
@@ -38,7 +39,7 @@
     <section id="syncPage" aria-labelledby="pageTitle">
       <div class="page-head">
         <div>
-          <h1 id="pageTitle">逐字稿自动保存</h1>
+          <h1 id="pageTitle">逐字稿管理</h1>
           <div class="schedule">
             <svg><use href="#i-clock"/></svg><span id="schedule">每天 22:00（北京时间）检查新课次</span>
             <button class="link" id="help">同步说明</button>
@@ -46,10 +47,11 @@
         </div>
         <div class="actions">
           <button id="run" disabled><svg><use href="#i-refresh"/></svg><span>全部同步</span></button>
-          <button id="add" class="primary"><svg><use href="#i-plus"/></svg>添加课程</button>
+          <button id="add" class="primary"><svg><use href="#i-plus"/></svg>选择课程</button>
         </div>
       </div>
       <p id="notice" class="notice" role="status"></p>
+      <div id="exportProgress" hidden></div>
       <section class="panel library" aria-label="课程列表">
         <div class="toolbar">
           <div class="filters" role="group" aria-label="筛选课程">
@@ -65,7 +67,7 @@
           <h2></h2><p></p><button id="emptyAction"></button>
         </div>
       </section>
-      <div class="local-note"><svg><use href="#i-folder"/></svg>逐字稿保存在本机，已有的同名文件会跳过。</div>
+      <div class="local-note"><svg><use href="#i-folder"/></svg>下载 ZIP 无需授权文件夹。自动保存会跳过已有的同名文件。</div>
     </section>
 
     <section id="aboutPage" hidden aria-label="关于与更新">
@@ -112,6 +114,7 @@
       <div class="result"><span class="status"></span><p></p></div>
       <time></time>
       <div class="tools">
+        <button class="archive" title="下载整门课的逐字稿，无需文件夹权限"><svg><use href="#i-download"/></svg>ZIP</button>
         <button class="grant" hidden>重新授权</button>
         <button class="icon more" aria-expanded="false" title="更多操作"><svg><use href="#i-more"/></svg></button>
         <div class="menu" hidden>
@@ -123,16 +126,17 @@
   </template>
 
   <dialog id="addDialog" aria-labelledby="addTitle">
-    <div class="heading"><h2 id="addTitle">添加课程</h2><button class="icon close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
-    <p>在「我的课程」里打开任意一节回放，等课次目录加载完成，再回到这里重新查找。可以同时打开多门课。</p>
-    <div class="actions discover">
-      <a class="button" href="https://elrc.shanghaitech.edu.cn/learn/?elrcEntry=courses" target="_blank" rel="noopener noreferrer">我的课程<svg><use href="#i-out"/></svg></a>
-      <button id="refresh"><svg><use href="#i-refresh"/></svg>重新查找</button>
-    </div>
+    <div class="heading"><h2 id="addTitle">选择课程</h2><button class="icon close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <p>从最近看过或正在打开的回放中选择，也可以粘贴回放链接。</p>
+    <form class="actions discover" id="lookup">
+      <input id="replayUrl" type="url" aria-label="ELRC 回放链接" placeholder="粘贴 ELRC 回放链接" required autocomplete="off">
+      <button id="resolve" type="submit">识别</button>
+      <button id="refresh" type="button" aria-label="刷新课程列表" title="刷新课程列表"><svg><use href="#i-refresh"/></svg></button>
+    </form>
     <div id="available" aria-live="polite"></div>
     <p class="notice" role="status" id="addNotice"></p>
     <button id="bind" class="primary" hidden></button>
-    <p class="footnote">绑定后即可关闭回放页。首次同步会补存缺少的逐字稿，不覆盖已有文件。</p>
+    <p class="footnote">下载 ZIP 可一次保存整门课。开启自动保存需要选择文件夹，每天会补存缺少的逐字稿。</p>
   </dialog>
   <dialog id="confirmDialog" aria-labelledby="removeTitle">
     <h2 id="removeTitle">停止同步并解绑？</h2>
@@ -149,6 +153,7 @@
     <p>如果显示「待授权」，请点该课程旁的「重新授权」，允许访问原文件夹。解绑不会删除已保存的文件。</p>
   </dialog>
   <script src="sync-db.js"></script>
+  <script src="sync-reader.js"></script>
   <script src="sync.js"></script>
 </body>
 </html>

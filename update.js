@@ -65,7 +65,8 @@
   }
 
   function reloadIfReady(state, respond) {
-    const busy = typeof running !== 'undefined' && Boolean(running);
+    const busy = (typeof running !== 'undefined' && Boolean(running)) ||
+      (typeof exporting !== 'undefined' && exporting) || (typeof lookingUp !== 'undefined' && lookingUp);
     const ready = Boolean(state.localVersion && !busy && !reloading);
     if (ready) reloading = true;
     respond?.({ready});

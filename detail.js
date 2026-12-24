@@ -116,7 +116,48 @@ function enhanceCourseDetail(signal, helpers) {
     }
   }
 
+  // Match the course digest only, leaving the assistant launcher and other notices intact.
+  function filterDigests(doc) {
+    const title = '最近课程要点推送';
+    function inspect(node) {
+      if (!node.textContent?.includes(title)) return;
+      if (node.nodeType === 1) {
+        const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) inspect(walker.currentNode);
+        return;
+      }
+      if (node.nodeType !== 3 || node.data.trim() !== title) return;
+      for (let card = node.parentElement; card && card !== doc.body && card.id !== 'app'; card = card.parentElement) {
+        const text = card.textContent;
+        if (text.length > 350) break;
+        if (text.includes('学习总结') || (text.includes('忽略') && text.includes('立即查看'))) {
+          card.dataset.elrcSummaryPush = '';
+          break;
+        }
+      }
+    }
+    inspect(doc.body);
+    const watcher = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) inspect(node);
+        // A title and its actions may arrive in separate renders.
+        let el = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        for (let i = 0; i < 4 && el && el !== doc.body && el.id !== 'app'; i++, el = el.parentElement) {
+          if (el.childElementCount > 12 || el.textContent.length > 350) break;
+          if (el.textContent.includes(title)) { inspect(el); break; }
+        }
+      }
+    });
+    watcher.observe(doc.body, {subtree: true, childList: true, characterData: true});
+    return () => {
+      watcher.disconnect();
+      doc.querySelectorAll('[data-elrc-summary-push]').forEach(node => delete node.dataset.elrcSummaryPush);
+    };
+  }
+  const clearDigests = filterDigests(document);
+
   function mountReview(frame, doc) {
+    const clearFrameDigests = filterDigests(doc);
     const box = frame.parentElement;
     const style = doc.createElement('style');
     style.textContent = reviewStyles();
@@ -126,7 +167,8 @@ function enhanceCourseDetail(signal, helpers) {
     // and never restore over an update made by the workbench.
     const venues = new Map();
     function labelVenues(review) {
-      for (const [node, {clean}] of venues) {
+      for (const [node, {raw, clean}] of venues) {
+        if (!node.isConnected && node.data === clean) node.data = raw;
         if (!node.isConnected || node.data !== clean) venues.delete(node);
       }
       for (const item of review.querySelectorAll('.review_info section li')) {
@@ -157,6 +199,18 @@ function enhanceCourseDetail(signal, helpers) {
       if (!review) return;
       labelVenues(review);
       const menu = review.querySelector('.review_menu');
+      const empty = !menu?.childElementCount && /暂无回看信息/.test(review.textContent);
+      const panel = review.querySelector('.elrc-no-replay');
+      if (empty && !panel) {
+        const state = doc.createElement('section');
+        state.className = 'elrc-no-replay';
+        state.innerHTML = `<h2>在线课堂</h2><div role="status">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="15" rx="3"/>
+          <path d="M10 8.5v6l5-3zM8 22h8"/></svg>
+          <strong>暂无课程回放</strong><span>回放发布后，你可以在这里按周查看课次。</span>
+        </div>`;
+        review.append(state);
+      } else if (!empty) panel?.remove();
       if (!menu) return;
       for (const week of menu.querySelectorAll(':scope > .ant-menu-submenu')) labelWeek(week);
       const header = review.querySelector('.review_header');
@@ -188,6 +242,8 @@ function enhanceCourseDetail(signal, helpers) {
         if (doc.documentElement.dataset.elrcTheme !== theme) doc.documentElement.dataset.elrcTheme = theme;
       },
       close() {
+        clearFrameDigests();
+        doc.querySelectorAll('.elrc-no-replay').forEach(node => node.remove());
         changes.disconnect();
         resize.disconnect();
         cancelAnimationFrame(pending);
@@ -266,6 +322,7 @@ function enhanceCourseDetail(signal, helpers) {
     }
   }, {signal});
   signal.addEventListener('abort', () => {
+    clearDigests();
     observer.disconnect();
     watchRail(null);
     cancelAnimationFrame(queued);
@@ -288,6 +345,23 @@ function enhanceCourseDetail(signal, helpers) {
   // permission, or a page-accessible extension resource.
   function reviewStyles() {
     return `
+    [data-elrc-summary-push],
+    .course_review:has(> .elrc-no-replay) > :not(.elrc-no-replay) { display: none !important; }
+    .elrc-no-replay { grid-column: 1 / -1; }
+    .elrc-no-replay h2 {
+      margin: 0; padding: 0 0 15px; border-bottom: 1px solid var(--r-line);
+      color: var(--r-ink); font: 650 18px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .elrc-no-replay > div {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      padding: clamp(42px, 8vw, 88px) 10px; color: var(--r-muted); font-size: 13px;
+    }
+    .elrc-no-replay svg {
+      box-sizing: content-box; width: 26px; height: 26px; padding: 14px; border-radius: 50%;
+      background: var(--r-tint); fill: none; stroke: var(--r-accent); stroke-width: 1.6;
+      stroke-linejoin: round; stroke-linecap: round;
+    }
+    .elrc-no-replay strong { color: var(--r-ink); font-size: 16px; margin: 16px 0 5px; }
     html[data-elrc-theme] {
       color-scheme: light;
       --r-paper: #fff; --r-ink: #201f24; --r-muted: #62636d; --r-line: #e9e9ed;

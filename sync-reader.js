@@ -1,4 +1,5 @@
-(() => {
+// Shared by the isolated replay script and the extension's course manager.
+const transcriptExport = (() => {
   const page = new URL(location.href);
   const token = page.searchParams.get('elrcTranscriptSync');
   if (token) {
@@ -10,8 +11,7 @@
   const slot = (week, day, section) => week && day && section
     ? [week, day.replace('周天','周日'), section.replace(/\s/g,'').replace(/^(\d+)-\1$/, '$1')].join('|') : '';
   let opened;
-  chrome.runtime.onMessage.addListener((msg, sender, respond) => {
-    if (msg.type !== 'readCourse' || msg.token !== token) return;
+  function course(withText = false) {
     const url = new URL(location.href);
     const params = url.searchParams;
     const name = clean(document.querySelector('.header_title .course_node, .elrc-course-heading')) ||
@@ -38,9 +38,9 @@
         if (item.classList.contains('is-active')) selected = key;
       }
     }
-    if (!name || !current || !slots.includes(current) || (selected && selected !== current)) return respond(null);
+    if (!name || !current || !slots.includes(current) || (selected && selected !== current)) return null;
     let text = '';
-    if (token && msg.text) {
+    if (token && withText) {
       const root = document.querySelector('.left_overview_container');
       const tab = [...root?.querySelectorAll('.fast_view_tabs_sufe .tab') || []]
         .find(el => /语音文本|逐字稿/.test(clean(el)));
@@ -52,6 +52,174 @@
         tab.click();
       }
     }
-    respond({name, path:url.pathname, current, slots, dates, text});
-  });
+    return {name, path:url.pathname, current, slots, dates, text};
+  }
+  if (page.pathname.startsWith('/learn/videoreview/')) {
+    chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+      if (msg.type === 'readCourse' && msg.token === token) respond(course(msg.text));
+    });
+  }
+
+  function filename(name) {
+    const safe = name.replace(/[<>:"/\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, '_')
+      .replace(/^[. ]+|[. ]+$/g, '');
+    return [...safe].slice(0, 48).join('') || '逐字稿';
+  }
+  function download(blob, name) {
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    try {
+      link.download = name;
+      link.href = url;
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
+  }
+  function lesson(text, name, label) {
+    if (!text.trim()) return;
+    const blob = new Blob([text, '\n'], {type:'text/markdown;charset=utf-8'});
+    download(blob, filename(name) + (label ? '_' + filename(label) : '') + '.md');
+  }
+
+  // Stream one lesson at a time to the requesting page. Closing the page or
+  // cancelling disconnects its private port. No transcript is stored in Chrome storage.
+  let active;
+  function start({path, current, name, format = 'index'}, bar) {
+    if (active) { active.action.focus(); return; }
+    const files = [];
+    const message = document.createElement('span');
+    message.setAttribute('role', 'status');
+    const action = document.createElement('button');
+    const job = {action};
+    active = job;
+    action.type = 'button';
+    action.textContent = '取消';
+    bar.replaceChildren(message, action);
+    bar.hidden = false;
+    if (bar.id === 'exportProgress') bar.scrollIntoView({block:'nearest'});
+    let port;
+    const status = text => { message.textContent = name + ' · ' + text; };
+    const cancel = () => {
+      if (active === job) finish();
+      bar.replaceChildren();
+      bar.hidden = true;
+    };
+    function finish(text, blob) {
+      if (active !== job) return;
+      active = null;
+      window.removeEventListener('pagehide', cancel);
+      try { port?.disconnect(); } catch { /* Extension was reloaded. */ }
+      files.length = 0;
+      if (!text) return;
+      status(text);
+      action.textContent = '关闭';
+      if (blob) {
+        const again = document.createElement('button');
+        again.type = 'button';
+        again.textContent = '再次下载';
+        const save = () => {
+          try { download(blob, filename(name) + '_逐字稿.zip'); }
+          catch { status('下载失败，请重试'); }
+        };
+        again.onclick = save;
+        action.before(again);
+        save();
+      }
+    }
+    action.onclick = cancel;
+    window.addEventListener('pagehide', cancel);
+    status('正在通过静音后台页读取课次，请保持此页打开');
+    try {
+      port = chrome.runtime.connect({name:'transcript-export'});
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        finish('打包中断，请刷新后重试');
+      });
+      port.onMessage.addListener(data => {
+        if (active !== job) return;
+        if (!bar.isConnected) return cancel();
+        if (data.type === 'progress') {
+          const reading = data.active?.length ? ' · 正在读取第 ' + data.active.join('、') + ' 节' : '';
+          status('已检查 ' + data.step + ' / ' + data.total + reading + '，请保持此页打开');
+        }
+        if (data.type === 'file') files.push(data);
+        if (data.type === 'error') finish(data.message);
+        if (data.type === 'done') {
+          if (!files.length) return finish('未读到可下载的逐字稿');
+          const skipped = data.missing.length ? '，未读到 L' + data.missing.join('、L') : '';
+          try { finish('已打包 ' + files.length + ' 篇' + skipped, transcriptZip(files)); }
+          catch (e) { finish('打包失败，' + e.message); }
+        }
+      });
+      port.postMessage({path, current, name, format});
+    } catch { finish('连接失败，请刷新后重试'); }
+  }
+  return {course, lesson, start, slot};
 })();
+
+// Classic ZIP, method 0 (stored). Entries are flat, in lesson order, with UTF-8 text.
+function transcriptZip(files) {
+  if (!Array.isArray(files) || files.length >= 0xffff) throw Error('逐字稿数量超出 ZIP 限制');
+  const encoder = new TextEncoder();
+  const seen = new Set();
+  const parts = [], directory = [];
+  let offset = 0, directorySize = 0;
+
+  const table = new Uint32Array(256);
+  for (let i = 0; i < table.length; i++) {
+    let crc = i;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    table[i] = crc;
+  }
+  function header(size, signature) {
+    const view = new DataView(new ArrayBuffer(size));
+    view.setUint32(0, signature, true);
+    return view;
+  }
+
+  for (const {name, text} of files) {
+    if (typeof name !== 'string' || name.length > 255 ||
+        !/^(?:L[1-9]\d*|\d{4}-\d{2}-\d{2}(?:_\d+(?:-\d+)?)?)\.md$/.test(name)) {
+      throw Error('逐字稿文件名无效');
+    }
+    if (seen.has(name)) throw Error('逐字稿文件重名：' + name);
+    seen.add(name);
+    if (typeof text !== 'string') throw Error('逐字稿内容无效');
+    const label = encoder.encode(name);
+    const data = encoder.encode(text + '\n');
+    const size = 30 + label.length + data.length;
+    directorySize += 46 + label.length;
+    if (offset + size + directorySize + 22 >= 0xffffffff) throw Error('逐字稿总大小超出 ZIP 限制');
+
+    let crc = 0xffffffff;
+    for (const byte of data) crc = (crc >>> 8) ^ table[(crc ^ byte) & 255];
+    const local = header(30, 0x04034b50);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // UTF-8
+    local.setUint16(12, 33, true); // DOS date 1980-01-01
+    local.setUint32(14, ~crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, label.length, true);
+    parts.push(local, label, data);
+
+    const entry = header(46, 0x02014b50);
+    entry.setUint16(4, 20, true);
+    // Copy identical fields from "version needed" through "extra length".
+    new Uint8Array(entry.buffer, 6, 26).set(new Uint8Array(local.buffer, 4));
+    entry.setUint32(42, offset, true);
+    directory.push(entry, label);
+    offset += size;
+  }
+
+  const end = header(22, 0x06054b50);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, directorySize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...directory, end], {type:'application/zip'});
+}

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ELRC 宽屏助手",
-  "version": "2.29.1",
+  "version": "2.30.2",
   "description": "直达上海科技大学的课程与课次，继续观看上次的回放，使用宽屏播放器和逐字稿。",
   "permissions": [
     "storage",
@@ -16,7 +16,14 @@
       "matches": [
         "https://elrc.shanghaitech.edu.cn/learn",
         "https://elrc.shanghaitech.edu.cn/learn/",
-        "https://elrc.shanghaitech.edu.cn/learn/?*",
+        "https://elrc.shanghaitech.edu.cn/learn/?*"
+      ],
+      "css": ["entry.css"],
+      "js": ["entry.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "https://elrc.shanghaitech.edu.cn/learn/course/preview/spoc/*",
         "https://elrc.shanghaitech.edu.cn/unifiedplatform/*"
       ],

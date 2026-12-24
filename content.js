@@ -561,6 +561,18 @@
       locate.append('定位');
       locate.disabled = true;
       const copy = studyButton('copy', '复制逐字稿');
+      const download = studyButton('download', '下载本节完整逐字稿（Markdown）');
+      download.classList.add('elrc-transcript-download');
+      download.append('下载本节');
+      const bundle = studyButton('archive', '打包下载整门课的逐字稿（ZIP）');
+      bundle.classList.add('elrc-course-download');
+      bundle.append('整门课 ZIP');
+      const exports = document.createElement('div');
+      exports.className = 'elrc-transcript-exports';
+      exports.append(download, bundle);
+      const progress = document.createElement('div');
+      progress.className = 'elrc-export-progress';
+      progress.hidden = true;
       const status = document.createElement('span');
       status.className = 'elrc-study-status';
       status.setAttribute('role', 'status');
@@ -574,10 +586,10 @@
       toast.className = 'elrc-transcript-copy-toast';
       toast.setAttribute('role', 'status');
       copyAction.append(copy, toast);
-      actions.append(search, locate, copyAction, status);
-      panel.append(list);
+      actions.append(search, status, locate, copyAction, exports);
+      panel.append(progress, list);
 
-      state = {list, status, copy, locate, text: '', signature: '', timed: [], sentences: {timed: [], withinParagraph: true}};
+      state = {list, status, copy, download, locate, text: '', signature: '', timed: [], sentences: {timed: [], withinParagraph: true}};
       state.filter = (refresh = true) => {
         const query = search.value.trim().toLocaleLowerCase();
         if (state.searching && !query) state.follow = true;
@@ -609,8 +621,7 @@
       });
       let toastTimer;
       let toastAnimation;
-      copy.addEventListener('click', async () => {
-        const message = await copyTranscript(state.text);
+      function notify(message) {
         if (!message) return;
         clearTimeout(toastTimer);
         toastAnimation?.cancel();
@@ -627,13 +638,36 @@
           toast.textContent = '';
           toastAnimation?.cancel();
         }, 1500);
+      }
+      copy.addEventListener('click', async () => notify(await copyTranscript(state.text)));
+      download.addEventListener('click', () => {
+        if (state.page !== location.href || !state.text) return notify('请等待本节逐字稿加载');
+        const info = transcriptExport.course();
+        const index = info?.slots.indexOf(info.current) ?? -1;
+        const params = new URLSearchParams(location.search);
+        const name = info?.name || courseName(middle.querySelector('.header_title .title_text')) || '逐字稿';
+        const label = index >= 0 ? 'L' + (index + 1) : [
+          params.get('week') && '第' + params.get('week') + '周', params.get('weekDay'),
+          params.get('realSection') && '第' + params.get('realSection') + '节',
+        ].filter(Boolean).join('_');
+        try {
+          transcriptExport.lesson(state.text, name, label);
+          notify('已发起下载');
+        } catch { notify('下载失败，请重试'); }
+      });
+      bundle.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        const info = transcriptExport.course();
+        if (!info) return notify('请等待课次目录加载');
+        transcriptExport.start(info, progress);
       });
       transcriptPanels.set(middle, state);
     }
     const native = document.querySelector('.left_overview_container');
     const tab = [...native?.querySelectorAll('.fast_view_tabs_sufe .tab') || []]
       .find(node => /语音文本|逐字稿/.test(node.textContent));
-    const rows = [...native?.querySelectorAll('.paragraph') || []].map(paragraph => ({
+    const paragraphs = [...native?.querySelectorAll('.paragraph') || []];
+    const rows = paragraphs.map(paragraph => ({
       time: paragraph.querySelector('.point_in')?.textContent.trim() || '',
       text: [...paragraph.querySelectorAll('span[slot="reference"]')]
         .map(span => span.textContent.trim()).filter(Boolean).join(' '),
@@ -645,11 +679,18 @@
     const signature = JSON.stringify([location.href, rows]);
     const source = subtitleFiles.get('source');
     const sourceCues = source?.page === location.href ? source.cues : undefined;
-    if (state.signature === signature && state.sourceCues === sourceCues) return;
+    if (state.signature === signature && state.sourceCues === sourceCues && state.first === paragraphs[0]) return;
     state.sourceCues = sourceCues;
     state.signature = signature;
-    state.text = rows.map(row => row.text).join('\n\n');
-    state.copy.disabled = !state.text;
+    // ELRC may switch the URL before replacing the previous lesson's paragraphs.
+    const key = location.pathname + '?' + lessonSlotFromParams(new URLSearchParams(location.search));
+    const text = rows.map(row => row.text).join('\n\n');
+    const stale = state.lessonKey && state.lessonKey !== key && state.first === paragraphs[0] && state.text === text;
+    if (!stale) state.lessonKey = key;
+    state.page = location.href;
+    state.first = paragraphs[0];
+    state.text = text;
+    state.download.disabled = state.copy.disabled = stale || !text;
     state.timed = [];
     state.sentences.timed = [];
     const captionMatches = sourceCues?.map(cue => ({...cue, normalized: comparableSpeech(cue.caption)})) || [];
@@ -2205,6 +2246,7 @@
     close: "<path d=\"M18 6 6 18\" /><path d=\"m6 6 12 12\" />",
     check: "<path d=\"M20 6 9 17l-5-5\" />",
     reset: "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\" /> <path d=\"M3 3v5h5\" />",
+    archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4"/>',
     download: "<path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <polyline points=\"7 10 12 15 17 10\" /> <line x1=\"12\" x2=\"12\" y1=\"15\" y2=\"3\" />",
     sparkle: "<path d=\"M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z\" /> <path d=\"M20 3v4\" /> <path d=\"M22 5h-4\" /> <path d=\"M4 17v2\" /> <path d=\"M5 18H3\" />",
   };

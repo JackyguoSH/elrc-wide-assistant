@@ -255,6 +255,7 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
+  justify-content: flex-start !important;
   gap: 12px;
   min-height: 40px;
   height: auto !important;
@@ -273,6 +274,10 @@
   font: inherit !important;
   background: transparent !important;
   flex: 1 !important;
+  text-align: left !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: auto !important;
 }
 #app .elrc-detail .aside_item:has(> .elrc-nav-icon) > .item_icon { display: none !important; }
 #app .elrc-detail .aside_content .elrc-nav-icon {
@@ -340,3 +345,5 @@
   #app .elrc-detail .base_info_card .other_info { flex: none; width: 100% !important; }
   #app .elrc-detail .base_info_card .other_info .desc_card { gap: 6px 12px; }
 }
+
+[data-elrc-summary-push] { display: none !important; }

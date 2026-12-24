@@ -62,48 +62,72 @@
     const prior = pending();
     if (location.hash || (page.search && !requestCourses) || (!quick && !requestCourses && prior !== 'login')) return;
     if (prior === 'logout' && !requestCourses) return;
-    let timer, retry;
+    let timer, retry, offer = false;
+    function shortcut(loggedIn) {
+      if (!document.body || retry) return;
+      retry = showShortcut(loggedIn);
+      retry.querySelector('button').addEventListener('click', stop);
+    }
     const observer = new MutationObserver(inspect);
     let stopped = false;
     function stop() {
       stopped = true;
       observer.disconnect();
       clearTimeout(timer);
+      clearTimeout(fallback);
       clearTimeout(deadline);
     }
     function redirect(loggedIn) {
-      if (stopped) return;
+      if (stopped || location.href !== page.href) return;
+      // The first guest header on the CAS return can still be a placeholder.
+      // Keep watching for the account menu, without sending another login.
+      if (!loggedIn && prior === 'login') {
+        shortcut(false);
+        return;
+      }
       stop();
+      retry?.remove();
+      retry = null;
       const step = loggedIn ? 'courses' : 'login';
       // A failed or cancelled SSO must leave the original page usable.
-      if (prior === 'courses' || prior === step || !mark(step)) {
-        retry = showShortcut(loggedIn);
+      if (prior === 'courses' || !mark(step)) {
+        shortcut(loggedIn);
         return;
       }
       location.replace(loggedIn ? coursesURL : loginURL);
     }
     function inspect() {
-      const header = document.querySelector('.tabs_view_9_vision_1');
-      const links = [...document.querySelectorAll('.menu_view .menu_item a[href]')];
+      if (stopped || !document.body) return;
+      if (location.href !== page.href) { stop(); return; }
+      const header = document.querySelector('.tabs_view_9_vision_1, #head_container');
+      const links = [...document.querySelectorAll('.menu_view .menu_item a[href], header nav a[href]')];
       const has = text => links.some(a => a.textContent.trim() === text);
       if (header?.querySelector('.right_view .el-dropdown .el-avatar') || has('学习空间')) {
         redirect(true);
         return;
       }
-      // Vue can briefly render a login link before the user menu is ready.
+      // Vue may briefly show the guest menu while restoring the account.
       const guest = header?.querySelector('.right_view .login_icon[href]') || has('个人空间');
       if (guest && !timer) timer = setTimeout(() => redirect(false), 650);
       if (!guest) { clearTimeout(timer); timer = null; }
+      if (offer && !guest) shortcut(false);
     }
+    const fallback = setTimeout(() => {
+      offer = true;
+      inspect();
+    }, 2000);
     const deadline = setTimeout(() => {
       stop();
-      retry = showShortcut(false);
+      if (document.body) shortcut(false);
+      else document.addEventListener('DOMContentLoaded', () => shortcut(false), {once:true, signal});
     }, 12000);
     signal.addEventListener('abort', () => { stop(); retry?.remove(); });
     document.addEventListener('pointerdown', stop, {once: true, capture: true, signal});
     document.addEventListener('keydown', stop, {once: true, capture: true, signal});
     window.addEventListener('hashchange', stop, {once: true, signal});
-    observer.observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['href']});
+    // At document_start neither the root element nor body is guaranteed to exist.
+    observer.observe(document, {subtree:true, childList:true, characterData:true,
+      attributes:true, attributeFilter:['href','class']});
     inspect();
   }
 
