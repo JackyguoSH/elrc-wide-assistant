@@ -693,20 +693,6 @@ html.elrc-wide .multi_view_player_container .tool_bar > .elrc-theater-toggle[ari
   }
   html.elrc-wide .tool_bar > .play_count { visibility:hidden; }
 }
-.elrc-fast-rate {
-  position:absolute;
-  inset:12px auto auto 50%;
-  z-index:26;
-  translate:-50% 0;
-  padding:5px 12px;
-  border:1px solid #7690a4;
-  border-radius:8px;
-  background:#152539;
-  color:#eef8ff;
-  font:650 13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;
-  pointer-events:none;
-}
-
 @media (max-width: 820px) {
   html.elrc-wide .middle_content:has(> .elrc-watch-sidebar > :is(.elrc-episodes,.elrc-ai-open)) { grid-template-columns:minmax(0,1fr); }
   html.elrc-wide .middle_content > .ppt_list_section_container { grid-row:5; }
@@ -1306,7 +1292,6 @@ html.elrc-wide .elrc-has-custom-controls > .elrc-playback-controls {
 }
 .elrc-seek:is(:hover,:focus-visible,:active)::-webkit-slider-thumb { transform:scale(1); }
 .elrc-float-handle { background:rgba(25,25,25,.82); }
-.elrc-fast-rate { background:#212121; border-color:#3d3d3d; color:#f1f1f1; }
 @container elrc-player (max-width:520px) {
   html.elrc-wide .elrc-has-custom-controls > .elrc-playback-controls { --elrc-player-target:32px; }
   .elrc-playback-row { gap:4px; }
@@ -1542,7 +1527,7 @@ html.elrc-wide .review_student .elrc-playback-menu :focus-visible {
 .elrc-caption-background-value { color:#c7c7c7; font-variant-numeric:tabular-nums; }
 .elrc-playback-menu .elrc-adjust-reset { grid-template-columns:18px minmax(0,1fr); }
 html.elrc-wide .elrc-picture-adjusted .player_group video { filter:var(--elrc-picture-filter) !important; }
-.elrc-player-feedback {
+.elrc-fast-rate, .elrc-player-feedback {
   position:absolute;
   z-index:32;
   top:22%;
@@ -1552,7 +1537,8 @@ html.elrc-wide .elrc-picture-adjusted .player_group video { filter:var(--elrc-pi
   width:max-content;
   pointer-events:none;
 }
-.elrc-feedback-content {
+.elrc-player-feedback:not(.elrc-feedback-playback):has(~ .elrc-fast-rate) { display:none !important; }
+.elrc-fast-rate, .elrc-feedback-content {
   display:flex;
   align-items:center;
   gap:6px;

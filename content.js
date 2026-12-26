@@ -360,6 +360,30 @@
     return value || {position: 0, duration: 0, completed: false};
   }
 
+  function keyForPage() {
+    const url = new URL(location.href);
+    const fields = ['id', 'week', 'weekDay', 'realSection'].map(key =>
+      `${key}=${encodeURIComponent(url.searchParams.get(key) || '')}`).join('&');
+    return `${url.pathname}?${fields}`;
+  }
+
+  const speedRates = [0.5, 1, 1.25, 1.5, 2, 2.5];
+  let preferredRate;
+  // Only an explicit menu selection is persistent. The site also fires
+  // ratechange during media loading and temporary right-arrow acceleration.
+  function rememberRate(rate) {
+    preferredRate = rate;
+    try {
+      sessionStorage.setItem('elrc:rate:' + keyForPage(), String(rate));
+    } catch { /* Playback still works if site storage is blocked. */ }
+  }
+
+  function restoreRate(video) {
+    if (!preferredRate) return;
+    if (video.defaultPlaybackRate !== preferredRate) video.defaultPlaybackRate = preferredRate;
+    if (video.playbackRate !== preferredRate && video.playbackRate !== 3) video.playbackRate = preferredRate;
+  }
+
   function setupResume() {
     let currentKey = '';
     let generation = 0;
@@ -370,13 +394,6 @@
     let restored = new WeakSet();
     const attached = new WeakSet();
     const videos = () => [...document.querySelectorAll(recordingSelector)];
-
-    function keyForPage() {
-      const url = new URL(location.href);
-      const fields = ['id', 'week', 'weekDay', 'realSection'].map(key =>
-        `${key}=${encodeURIComponent(url.searchParams.get(key) || '')}`).join('&');
-      return `resume:${url.pathname}?${fields}`;
-    }
 
     cancelResume = () => {
       restoring = false;
@@ -391,8 +408,22 @@
     }
 
     function bind() {
-      const key = keyForPage();
-      if (key !== currentKey) {
+      const page = keyForPage();
+      const key = 'resume:' + page;
+      const changed = key !== currentKey;
+      if (changed) {
+        const previous = preferredRate;
+        let stored;
+        try { stored = Number(sessionStorage.getItem('elrc:rate:' + page)); } catch {}
+        preferredRate = speedRates.includes(stored) ? stored : undefined;
+        // The site can reuse the same video elements when switching lessons.
+        if (previous && !preferredRate) {
+          for (const video of videos()) {
+            if (!attached.has(video)) continue;
+            video.defaultPlaybackRate = 1;
+            video.playbackRate = 1;
+          }
+        }
         const run = ++generation;
         currentKey = key;
         lastSaved = 0;
@@ -408,16 +439,23 @@
         });
       }
       for (const video of videos()) {
+        if (changed || !attached.has(video)) restoreRate(video);
         if (attached.has(video)) continue;
         attached.add(video);
-        video.addEventListener('loadedmetadata', () => seekSavedPosition(video));
+        video.addEventListener('loadedmetadata', () => {
+          restoreRate(video);
+          seekSavedPosition(video);
+        });
+        video.addEventListener('ratechange', () => {
+          if (video.playbackRate === 1) restoreRate(video);
+        });
         video.addEventListener('play', () => {
           if (video.paused) return;
           watchedInVisit = true;
           cancelResume();
         });
         const save = (force = false) => {
-          if (!video.isConnected || recordingClock(videos()) !== video || keyForPage() !== currentKey ||
+          if (!video.isConnected || recordingClock(videos()) !== video || 'resume:' + keyForPage() !== currentKey ||
               !Number.isFinite(video.duration) || video.duration <= 0) return;
           if (restoring && !restored.has(video)) return;
           const now = Date.now();
@@ -2308,8 +2346,9 @@
 
   function installPlayerControls(middle) {
     const player = middle.querySelector('.multi_view_player_container');
-    const native = player?.querySelector(':scope > .tool_bar');
-    if (!native || player.querySelector(':scope > .elrc-playback-controls')) return;
+    if (!player || playbackToggles.has(player)) return;
+    let native = player.querySelector(':scope > .tool_bar');
+    if (!native) return;
 
     const controls = document.createElement('div');
     controls.className = 'elrc-playback-controls';
@@ -2354,6 +2393,7 @@
 
     const controller = new AbortController();
     const events = {signal: controller.signal};
+    const capture = {capture:true, ...events};
     let view = '';
     let origin;
     let hoverOpened = false;
@@ -2387,7 +2427,6 @@
       {name: '对比度', filter: 'contrast', min: 50, max: 150, value: 100},
       {name: '饱和度', filter: 'saturate', min: 0, max: 200, value: 100},
     ];
-    const speedRates = [0.5, 1, 1.25, 1.5, 2, 2.5];
     const settingPages = [
       {id: 'layout', name: '画面模式', icon: 'frames'},
       {id: 'camera', name: '机位选择', icon: 'frames', selector: '.frame'},
@@ -2812,10 +2851,14 @@
     }
 
     function chooseRate(rate) {
+      rememberRate(rate);
       const choice = nativeChoices('.speed').find(item => Number(item.label.match(/\d+(?:\.\d+)?/)?.[0]) === rate ||
         rate === 1 && /正常|标准|normal/i.test(item.label));
       if (choice) choice.action();
-      for (const video of liveFeeds()) video.playbackRate = rate;
+      for (const video of liveFeeds()) {
+        video.defaultPlaybackRate = rate;
+        video.playbackRate = rate;
+      }
       synchronizeMenu();
       requestAnimationFrame(synchronizeMenu);
       if (selectedRate() === rate) notify(`播放速度 ${rate}×`);
@@ -2996,7 +3039,7 @@
     player.addEventListener('loadedmetadata', () => {
       applyVolume();
       queueMicrotask(() => { if (player.isConnected) applyVolume(); });
-    }, true);
+    }, capture);
     function initializeAudio() {
       if (audioStarted || !liveFeeds().some(video => video.readyState >= 3)) return;
       audioStarted = true;
@@ -3007,7 +3050,7 @@
         applyVolume();
       });
     }
-    player.addEventListener('canplay', initializeAudio, true);
+    player.addEventListener('canplay', initializeAudio, capture);
     player.addEventListener('play', () => {
       const intent = playbackIntent.get(player);
       if (!playbackRequested(player) || initializedPlayback === intent) return;
@@ -3017,7 +3060,7 @@
         audioSelectionByPlayer.get(player)?.applyDefault?.();
         applyVolume();
       });
-    }, true);
+    }, capture);
     applyVolume();
     volumeControl.append(volume);
     volumeControl.addEventListener('pointerenter', () => volumeControl.classList.add('elrc-volume-open'));
@@ -3161,16 +3204,16 @@
       idleTimer = setTimeout(hideControls, 1500);
     }
 
-    player.addEventListener('pointerenter', showControls);
-    player.addEventListener('pointermove', showControls);
+    player.addEventListener('pointerenter', showControls, events);
+    player.addEventListener('pointermove', showControls, events);
     player.addEventListener('pointerleave', () => {
       clearTimeout(idleTimer);
       hideControls();
-    });
+    }, events);
     controls.addEventListener('focusin', showControls);
     controls.addEventListener('focusout', () => requestAnimationFrame(hideControls));
-    player.addEventListener('play', showControls, true);
-    player.addEventListener('pause', showControls, true);
+    player.addEventListener('play', showControls, capture);
+    player.addEventListener('pause', showControls, capture);
 
     player.addEventListener('click', event => {
       const target = event.target;
@@ -3193,7 +3236,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       togglePlayback(event);
-    }, true);
+    }, capture);
     seek.addEventListener('pointerdown', () => { scrubbing = true; });
     seek.addEventListener('pointercancel', () => { scrubbing = false; update(); });
     seek.addEventListener('input', () => displayTime(Number(seek.value), Number(seek.max)));
@@ -3236,7 +3279,7 @@
       } else if (settingPages.some(item => item.id === view)) showSettings(view);
       else closeMenu(true);
       hideControls();
-    });
+    }, events);
 
     function displayTime(time, duration) {
       const text = `${mediaClock(time)} / ${mediaClock(duration)}`;
@@ -3355,17 +3398,32 @@
       updateCaptions(time);
     }
 
-    for (const event of ['timeupdate', 'canplay']) player.addEventListener(event, synchronizeRecordingFeeds, {capture: true, ...events});
+    for (const event of ['timeupdate', 'canplay']) player.addEventListener(event, synchronizeRecordingFeeds, capture);
     for (const event of ['timeupdate', 'loadedmetadata', 'durationchange', 'play', 'pause', 'volumechange', 'ended', 'seeking', 'seeked', 'ratechange']) {
-      player.addEventListener(event, update, true);
+      player.addEventListener(event, update, capture);
     }
-    for (const event of ['ratechange', 'volumechange', 'loadedmetadata']) player.addEventListener(event, synchronizeMenu, true);
+    for (const event of ['ratechange', 'volumechange', 'loadedmetadata']) player.addEventListener(event, synchronizeMenu, capture);
     document.addEventListener('elrc-subtitle-response', () => {
       if (current.wide) renderTranscript(middle);
       update();
     }, events);
+    // Vue may rewrite the host class or replace the toolbar after fullscreenchange.
+    // Keep the original nodes and their playback state across those patches.
+    const layers = [timedCaption, controls, feedback];
+    function restoreControls() {
+      if (!player.isConnected) return;
+      if (!player.classList.contains('elrc-has-custom-controls')) {
+        player.classList.add('elrc-has-custom-controls');
+        applyImageAdjustments();
+      }
+      if (webFullscreen?.player === player) player.classList.toggle('elrc-web-fullscreen-player', true);
+      for (const layer of layers) {
+        if (layer.parentNode !== player) player.append(layer);
+      }
+    }
     document.addEventListener('fullscreenchange', () => {
       stopLayoutAnimations();
+      restoreControls();
       if (document.fullscreenElement && webFullscreen?.player === player) webFullscreen.close();
       else update();
     }, events);
@@ -3379,7 +3437,20 @@
         clearTimeout(feedbackTimer);
         controller.abort();
         observer.disconnect();
+        playbackToggles.delete(player);
+        for (const layer of layers) layer.remove();
+        player.classList.remove('elrc-has-custom-controls', 'elrc-timed-caption-ready');
         return;
+      }
+      if (records.some(record => record.target === player)) {
+        restoreControls();
+        const next = player.querySelector(':scope > .tool_bar');
+        if (native !== next) {
+          native = next;
+          observePlayer();
+          synchronizeMenu();
+        }
+        update();
       }
       if (records.some(record => getNative('.sound_source')?.contains(record.target) ||
         getNative('.text_track')?.contains(record.target) || getNative('.frame')?.contains(record.target) ||
@@ -3392,11 +3463,15 @@
         synchronizeMarkers();
       }
     });
-    // Observe the native controls for site-selected state and the player host for remounts.
-    observer.observe(middle, {childList: true, subtree: true});
-    observer.observe(native, {subtree: true, attributes: true, attributeFilter: ['class', 'checked', 'aria-checked', 'aria-selected', 'style']});
-    player.classList.add('elrc-has-custom-controls');
-    player.append(timedCaption, controls, feedback);
+    function observePlayer() {
+      observer.disconnect();
+      observer.observe(middle, {childList:true, subtree:true});
+      observer.observe(player, {attributes:true, attributeFilter:['class']});
+      if (native) observer.observe(native, {subtree:true, attributes:true,
+        attributeFilter:['class', 'checked', 'aria-checked', 'aria-selected', 'style']});
+    }
+    restoreControls();
+    observePlayer();
     initializeAudio();
     update();
     synchronizeMenu();

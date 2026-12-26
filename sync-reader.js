@@ -55,7 +55,37 @@ const transcriptExport = (() => {
     return {name, path:url.pathname, current, slots, dates, text};
   }
   if (page.pathname.startsWith('/learn/videoreview/')) {
+    const requests = new Map();
+    document.addEventListener('elrc-batch-result', e => {
+      const result = e.detail;
+      if (result && typeof result.text === 'string') requests.get(result.id)?.(result);
+    });
     chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+      if (msg.token !== token) return;
+      if (msg.type === 'abortBatch') {
+        for (const [id, finish] of requests) {
+          finish(null);
+          document.dispatchEvent(new CustomEvent('elrc-batch-stop', {detail:id}));
+        }
+        return;
+      }
+      if (msg.type === 'batchLesson') {
+        const snapshot = course();
+        if (!snapshot || snapshot.path !== msg.path || snapshot.name !== msg.name ||
+            snapshot.slots[msg.index] !== msg.key || snapshot.dates[msg.index] !== msg.date) {
+          respond({changed:true});
+          return;
+        }
+        const id = crypto.randomUUID();
+        const timer = setTimeout(() => requests.get(id)?.(null), 16500);
+        requests.set(id, data => {
+          requests.delete(id);
+          clearTimeout(timer);
+          respond(data ? {text:data.text, failed:!!data.failed} : {failed:true});
+        });
+        document.dispatchEvent(new CustomEvent('elrc-batch-read', {detail:{id, index:msg.index, key:msg.key}}));
+        return true;
+      }
       if (msg.type === 'readCourse' && msg.token === token) respond(course(msg.text));
     });
   }
@@ -132,7 +162,7 @@ const transcriptExport = (() => {
     }
     action.onclick = cancel;
     window.addEventListener('pagehide', cancel);
-    status('正在通过静音后台页读取课次，请保持此页打开');
+    status('正在读取课程目录，请保持此页打开');
     try {
       port = chrome.runtime.connect({name:'transcript-export'});
       port.onDisconnect.addListener(() => {
@@ -144,7 +174,7 @@ const transcriptExport = (() => {
         if (!bar.isConnected) return cancel();
         if (data.type === 'progress') {
           const reading = data.active?.length ? ' · 正在读取第 ' + data.active.join('、') + ' 节' : '';
-          status('已检查 ' + data.step + ' / ' + data.total + reading + '，请保持此页打开');
+          status('批量读取 ' + data.step + ' / ' + data.total + reading + '，请保持此页打开');
         }
         if (data.type === 'file') files.push(data);
         if (data.type === 'error') finish(data.message);

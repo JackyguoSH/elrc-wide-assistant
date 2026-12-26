@@ -8,7 +8,7 @@ async function checkEnabled(course) {
 }
 
 // Only read fresh documents. Never navigate the student's own replay tab.
-async function read(course, key, text, check = checkEnabled) {
+async function read(course, key, text, check = checkEnabled, useDirectory) {
   await check(course);
   const token = crypto.randomUUID();
   const url = replay(course.path, key, token);
@@ -32,7 +32,7 @@ async function read(course, key, text, check = checkEnabled) {
       const signature = JSON.stringify(data);
       stable = previous === signature ? stable + 1 : 0;
       previous = signature;
-      if (stable >= 2) return data;
+      if (stable >= 2) return useDirectory ? await useDirectory(data, tab.id, token) : data;
     }
     if (!text) throw Error('未读到课次，请检查 ELRC 登录状态和网络');
     return null;
@@ -54,16 +54,34 @@ let exporting = false, lookingUp = false;
 async function checkExport() {
   if (!(await chrome.storage.local.get({enabled:true})).enabled) throw Error('宽屏助手已暂停');
 }
-async function collect(course, check, send) {
-  const {slots, dates} = await read(course, course.current, false, check);
+async function collect(course, check, send, port, tabId) {
+  await check();
+  const run = async (directory, tab, token) => {
+    if (!directory || directory.name !== course.name || directory.path !== course.path ||
+        directory.current !== course.current) throw Error('请刷新回放页后重新打包');
+    const cancel = () => chrome.tabs.sendMessage(tab, {type:'abortBatch', token}).catch(() => {});
+    port.onDisconnect.addListener(cancel);
+    try {
+      await collectDirectory(course, check, send, directory, tab, token);
+    } finally {
+      port.onDisconnect.removeListener(cancel);
+    }
+  };
+  if (tabId != null) {
+    const directory = await chrome.tabs.sendMessage(tabId, {type:'readCourse', token:null, text:false});
+    return run(directory, tabId, null);
+  }
+  return read(course, course.current, false, check, run);
+}
+async function collectDirectory(course, check, send, {slots, dates}, tab, token) {
   if (!slots.includes(course.current) || !slots.every(validSlot) || new Set(slots).size !== slots.length) {
     throw Error('课次目录不完整或有重复，暂时无法打包');
   }
   const today = day();
   const lessons = slots.map((key, index) => ({key, index})).filter(({index}) => !(dates?.[index] > today));
-  // Two independent muted readers. Flush in catalog order even if a later lesson finishes first.
+  // Bound concurrent API requests. Flush in catalog order even if a later lesson finishes first.
   const missing = [], ready = new Map(), active = new Set();
-  let next = 0, completed = 0, flush = 0, failure;
+  let next = 0, completed = 0, flush = 0, errors = 0, failure;
   const guard = async () => {
     if (failure) throw failure;
     await check();
@@ -80,14 +98,16 @@ async function collect(course, check, send) {
         const {key, index} = lessons[pos];
         active.add(index + 1);
         progress();
-        const data = await read(course, key, true, guard);
+        const data = await chrome.tabs.sendMessage(tab, {
+          type:'batchLesson', token, key, index, date:dates?.[index], path:course.path, name:course.name,
+        });
         await guard();
-        if (data && (data.slots[index] !== key ||
-            (course.format === 'date' && data.dates?.[index] !== dates?.[index]))) {
+        if (data?.changed) {
           throw Error('课次目录已变化，请刷新后重试');
         }
+        if (!data || data.failed) errors++;
         const name = lessonFile(course.format, index, dates, key) || 'L' + (index + 1) + '.md';
-        ready.set(pos, data ? {type:'file', name, text:data.text} : null);
+        ready.set(pos, !data?.failed && data?.text?.trim() ? {type:'file', name, text:data.text} : null);
         active.delete(index + 1);
         completed++;
         while (ready.has(flush)) {
@@ -100,8 +120,9 @@ async function collect(course, check, send) {
       }
     } catch (error) { failure ??= error; }
   }
-  await Promise.all([worker(), worker()]);
+  await Promise.all(Array.from({length:4}, worker));
   if (failure) throw failure;
+  if (errors && errors === lessons.length) throw Error('无法批量读取逐字稿，请检查登录状态并刷新回放页后重试');
   send({type:'done', missing});
 }
 chrome.runtime.onConnect.addListener(port => {
@@ -128,7 +149,7 @@ chrome.runtime.onConnect.addListener(port => {
       replay(path, current, 'check');
       if (exporting) throw Error('已有课程正在打包，请稍后再试');
       exporting = true;
-      try { await collect({path, current, name, format}, check, send); }
+      try { await collect({path, current, name, format}, check, send, port, sameCourse ? sender.tab?.id : null); }
       finally { exporting = false; }
     } catch (e) { send({type:'error', message:e.message}); }
   });

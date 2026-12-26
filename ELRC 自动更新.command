@@ -25,7 +25,7 @@ DEFAULT = Path(__file__).absolute().parent
 MB = 1024 * 1024
 # Generated from the distributed ZIP. Never accept filenames from the network.
 FILES = ('LUCIDE-LICENSE.txt', 'content.css', 'content.js', 'detail.css', 'detail.js', 'entry.css', 'entry.js', 'icons/icon-128.png', 'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/logo.svg', 'manifest.json', 'playback-position.js', 'playback-volume.js', 'popup.css', 'popup.html', 'popup.js', 'subtitle-source.js', 'sync-db.js', 'sync-reader.js', 'sync-worker.js', 'sync.css', 'sync.html', 'sync.js', 'update.js', 'vendor/KATEX-LICENSE.txt', 'vendor/katex-auto-render.min.js', 'vendor/katex.min.js')
-INITIAL = '1bedb04bf1451a078f04e3dce01e05932c523709ee5f5c38c93821d40e76f9bb'
+INITIAL = '188c1f616e38943fa683d32b75ea8c2b126bd6bbed509af18a50d8ac4c5b7191'
 UPDATER = "ELRC 自动更新.command"
 IMAGES = {"README-cover.webp", "README-guide.webp"}
 PRESERVE = IMAGES | {UPDATER, "README.md", "AGENTS.md", ".DS_Store", "icons/.DS_Store", "vendor/.DS_Store"}

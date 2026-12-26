@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ELRC 宽屏助手",
-  "version": "2.30.2",
+  "version": "2.31.3",
   "description": "直达上海科技大学的课程与课次，继续观看上次的回放，使用宽屏播放器和逐字稿。",
   "permissions": [
     "storage",
