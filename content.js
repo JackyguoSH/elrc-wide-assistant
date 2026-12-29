@@ -2458,7 +2458,7 @@
       return button;
     }
 
-    function notify(message, icon) {
+    function notify(message, icon, kind) {
       clearTimeout(feedbackTimer);
       feedbackAnimation?.cancel();
       const content = document.createElement('span');
@@ -2471,6 +2471,7 @@
       if (message) content.append(document.createTextNode(message));
       feedback.replaceChildren(content);
       feedback.classList.toggle('elrc-feedback-playback', !message);
+      feedback.classList.toggle('elrc-feedback-speed', kind === 'speed');
       feedback.hidden = false;
       const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       const duration = message ? 1450 : reducedMotion ? 220 : 390;
@@ -2861,7 +2862,7 @@
       }
       synchronizeMenu();
       requestAnimationFrame(synchronizeMenu);
-      if (selectedRate() === rate) notify(`播放速度 ${rate}×`);
+      if (selectedRate() === rate) notify(`播放速度 ${rate}×`, null, 'speed');
     }
 
     function showSpeed(focus) {

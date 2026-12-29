@@ -15,13 +15,17 @@
   <main>
     <form id="settings">
       <label class="switch-row master">
-        在 ELRC 启用
+        启用宽屏助手
         <input id="enabled" type="checkbox" role="switch" disabled>
       </label>
       <fieldset id="preferences" disabled>
         <label class="switch-row">
           首页直达我的课程
           <input id="quickCourses" type="checkbox" role="switch">
+        </label>
+        <label class="switch-row" title="使用学校登录状态或浏览器自动填充。遇到验证码时由你完成。">
+          eGate 自动登录
+          <input id="egateLogin" type="checkbox" role="switch">
         </label>
         <label class="switch-row">
           隐藏播放水印

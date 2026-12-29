@@ -1537,6 +1537,7 @@ html.elrc-wide .elrc-picture-adjusted .player_group video { filter:var(--elrc-pi
   width:max-content;
   pointer-events:none;
 }
+.elrc-fast-rate, .elrc-player-feedback.elrc-feedback-speed { top:max(28px,8%); }
 .elrc-player-feedback:not(.elrc-feedback-playback):has(~ .elrc-fast-rate) { display:none !important; }
 .elrc-fast-rate, .elrc-feedback-content {
   display:flex;

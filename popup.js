@@ -1,4 +1,4 @@
-const defaults = { enabled: true, quickCourses: true, watermark: true, autoHideHeader: false, rememberPictureInPicture: true, menuOpenMode: 'hover' };
+const defaults = { enabled: true, quickCourses: true, egateLogin: true, watermark: true, autoHideHeader: false, rememberPictureInPicture: true, menuOpenMode: 'hover' };
 const settings = document.getElementById('settings');
 const preferences = document.getElementById('preferences');
 

@@ -255,3 +255,4 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
 });
 
 importScripts('update.js');
+importScripts('egate.js');
