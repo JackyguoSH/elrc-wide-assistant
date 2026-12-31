@@ -25,7 +25,7 @@ function showPage() {
   $('aboutPage').hidden = !about;
   $(about ? 'syncLink' : 'aboutLink').removeAttribute('aria-current');
   $(about ? 'aboutLink' : 'syncLink').setAttribute('aria-current','page');
-  document.title = (about ? '关于与更新' : '逐字稿管理') + ' · ELRC 宽屏助手';
+  document.title = (about ? '关于与更新' : '逐字稿管理') + ' · ShanghaiTech+';
   if (!about) refreshRecords().catch(showError);
 }
 window.addEventListener('hashchange',showPage);
@@ -35,7 +35,7 @@ document.querySelectorAll('.close').forEach(button => {
 $('help').onclick = () => $('helpDialog').showModal();
 
 function updateControls() {
-  $('schedule').textContent = enabled ? '每天 22:00（北京时间）检查新课次' : '已暂停，请在扩展弹窗中启用宽屏助手';
+  $('schedule').textContent = enabled ? '每天 22:00（北京时间）检查新课次' : '已暂停，请在扩展弹窗中启用 ShanghaiTech+';
   $('run').disabled = !enabled || !records.length || syncing;
   $('run').classList.toggle('busy',syncing);
   $('run').querySelector('span').textContent = syncing ? '同步中' : '全部同步';
@@ -45,7 +45,7 @@ function updateControls() {
 }
 
 async function runNow() {
-  if (!enabled) throw Error('请先在扩展弹窗中启用宽屏助手。');
+  if (!enabled) throw Error('请先在扩展弹窗中启用 ShanghaiTech+。');
   const result = await chrome.runtime.sendMessage({type:'syncNow'});
   $('notice').textContent = result.started ? '' : '已排队，当前同步结束后会再检查一次。';
   syncing = true;

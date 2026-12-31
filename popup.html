@@ -5,64 +5,87 @@
   <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="popup.css">
-  <title>ELRC 宽屏助手</title>
+  <title>ShanghaiTech+</title>
 </head>
 <body>
-  <header class="brand">
-    <h1>宽屏助手</h1>
-    <img src="icons/icon-128.png" alt="" width="52" height="52">
-  </header>
   <main>
     <form id="settings">
-      <label class="switch-row master">
-        启用宽屏助手
-        <input id="enabled" type="checkbox" role="switch" disabled>
-      </label>
+      <header class="brand">
+        <img src="icons/icon-128.png" alt="" width="34" height="34">
+        <h1>ShanghaiTech+</h1>
+        <label class="master" title="启用 ShanghaiTech+">
+          <input id="enabled" type="checkbox" role="switch" aria-label="启用 ShanghaiTech+" disabled>
+        </label>
+      </header>
       <fieldset id="preferences" disabled>
-        <label class="switch-row">
-          首页直达我的课程
-          <input id="quickCourses" type="checkbox" role="switch">
-        </label>
-        <label class="switch-row" title="使用学校登录状态或浏览器自动填充。遇到验证码时由你完成。">
-          eGate 自动登录
-          <input id="egateLogin" type="checkbox" role="switch">
-        </label>
-        <label class="switch-row">
-          隐藏播放水印
-          <input id="watermark" type="checkbox" role="switch">
-        </label>
-        <label class="switch-row">
-          自动折叠顶部导航
-          <input id="autoHideHeader" type="checkbox" role="switch">
-        </label>
-        <label class="switch-row">
-          按课程记忆画中画布局
-          <input id="rememberPictureInPicture" type="checkbox" role="switch">
-        </label>
-        <fieldset class="menu-mode">
-          <legend>菜单展开方式</legend>
-          <div class="segments">
-            <label><input type="radio" name="menuOpenMode" value="hover"><span>悬停展开</span></label>
-            <label><input type="radio" name="menuOpenMode" value="click"><span>点击展开</span></label>
-          </div>
-        </fieldset>
-        <footer>
-          <button id="courses" type="button" title="在新标签页打开我的课程">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="16" rx="4"/>
-              <path d="M10 9v6l5-3z" fill="currentColor"/>
-            </svg>
-            我的课程
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
-          </button>
-          <button id="sync" type="button">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h6"/>
-            </svg>
-            逐字稿管理
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-          </button>
-        </footer>
+        <section class="module" aria-labelledby="egateHeading">
+          <header>
+            <h2 id="egateHeading">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V5l10-2v18m0-14h4v14M11 12v1"/></svg>
+              Egate
+            </h2>
+            <button id="accountOpen" type="button" aria-controls="account">设置账号</button>
+          </header>
+          <label class="switch-row">
+            自动登录
+            <input id="egateLogin" type="checkbox" role="switch" aria-label="Egate 自动登录">
+          </label>
+        </section>
+        <section class="module" aria-labelledby="videoHeading">
+          <header>
+            <h2 id="videoHeading">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="4"/>
+                <path d="M10 9v6l5-3z" fill="currentColor"/>
+              </svg>
+              ELRC 视频
+            </h2>
+            <button id="elrcAccountOpen" type="button" aria-controls="account">设置账号</button>
+          </header>
+          <label class="switch-row">
+            自动登录
+            <input id="elrcLogin" type="checkbox" role="switch" aria-label="ELRC 自动登录">
+          </label>
+          <label class="switch-row">
+            首页直达我的课程
+            <input id="quickCourses" type="checkbox" role="switch">
+          </label>
+          <label class="switch-row">
+            隐藏播放水印
+            <input id="watermark" type="checkbox" role="switch">
+          </label>
+          <label class="switch-row">
+            自动折叠顶部导航
+            <input id="autoHideHeader" type="checkbox" role="switch">
+          </label>
+          <label class="switch-row">
+            按课程记忆画中画布局
+            <input id="rememberPictureInPicture" type="checkbox" role="switch">
+          </label>
+          <fieldset class="menu-mode">
+            <legend>播放器菜单展开方式</legend>
+            <div class="segments">
+              <label><input type="radio" name="menuOpenMode" value="hover"><span>悬停展开</span></label>
+              <label><input type="radio" name="menuOpenMode" value="click"><span>点击展开</span></label>
+            </div>
+          </fieldset>
+          <footer>
+            <button id="courses" type="button" title="在新标签页打开我的课程">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>
+              </svg>
+              我的课程
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
+            </button>
+            <button id="sync" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h6"/>
+              </svg>
+              逐字稿管理
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+          </footer>
+        </section>
       </fieldset>
     </form>
     <button id="about" type="button">
@@ -72,6 +95,21 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
     </button>
   </main>
+  <form id="account" hidden autocomplete="off">
+    <button type="button" id="accountBack">‹ 返回 ShanghaiTech+</button>
+    <h2>统一认证账号</h2>
+    <p id="accountStatus" role="status"></p>
+    <label>学号或工号
+      <input id="campusId" autocomplete="off" required maxlength="128" autocapitalize="off" spellcheck="false" pattern=".*\S.*">
+    </label>
+    <label>统一认证密码
+      <input id="campusPassword" type="password" autocomplete="new-password" required>
+    </label>
+    <p>账号和密码加密保存在此设备的 Chrome 中。关闭自动登录会保留账号。请仅在个人电脑上使用。</p>
+    <button type="submit" id="accountSave">保存并登录 Egate</button>
+    <button type="button" id="accountClear" hidden>删除两个模块共用的账号和密码</button>
+  </form>
+  <script src="egate-account.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

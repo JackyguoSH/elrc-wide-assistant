@@ -24,8 +24,8 @@ PREFIX = "elrc-wide-assistant-main/"
 DEFAULT = Path(__file__).absolute().parent
 MB = 1024 * 1024
 # Generated from the distributed ZIP. Never accept filenames from the network.
-FILES = ('LUCIDE-LICENSE.txt', 'content.css', 'content.js', 'detail.css', 'detail.js', 'egate.js', 'entry.css', 'entry.js', 'icons/icon-128.png', 'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/logo.svg', 'manifest.json', 'playback-position.js', 'playback-volume.js', 'popup.css', 'popup.html', 'popup.js', 'subtitle-source.js', 'sync-db.js', 'sync-reader.js', 'sync-worker.js', 'sync.css', 'sync.html', 'sync.js', 'update.js', 'vendor/KATEX-LICENSE.txt', 'vendor/katex-auto-render.min.js', 'vendor/katex.min.js')
-INITIAL = 'cddd2d15a4886eadeb2ed1e88dd55549e04c5a0e278b1b04b7153afd9f13379b'
+FILES = ('LUCIDE-LICENSE.txt', 'content.css', 'content.js', 'detail.css', 'detail.js', 'egate-account.js', 'egate.js', 'entry.css', 'entry.js', 'icons/icon-128.png', 'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/logo.svg', 'manifest.json', 'playback-position.js', 'playback-volume.js', 'popup.css', 'popup.html', 'popup.js', 'subtitle-source.js', 'sync-db.js', 'sync-reader.js', 'sync-worker.js', 'sync.css', 'sync.html', 'sync.js', 'update.js', 'vendor/KATEX-LICENSE.txt', 'vendor/katex-auto-render.min.js', 'vendor/katex.min.js')
+INITIAL = 'fd0b43386796372b9b8b9bb2b40216e984b45e43bbd67dc7e3dd28268cf50e1f'
 UPDATER = "ELRC 自动更新.command"
 IMAGES = {"README-cover.webp", "README-guide.webp"}
 PRESERVE = IMAGES | {UPDATER, "README.md", "AGENTS.md", ".DS_Store", "icons/.DS_Store", "vendor/.DS_Store"}
@@ -49,7 +49,7 @@ def parse(data):
 
 
 def version(manifest):
-    require(manifest.get("name") == "ELRC 宽屏助手" and manifest.get("manifest_version") == 3,
+    require(manifest.get("name") in ("ShanghaiTech+", "ELRC 宽屏助手") and manifest.get("manifest_version") == 3,
             "扩展名称或清单格式不符")
     value = manifest["version"]
     require(re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){0,3}", value),
@@ -257,12 +257,12 @@ def check(root, check_only):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="在前台更新 Mac 上的 ELRC 未打包扩展")
+    parser = argparse.ArgumentParser(description="在前台更新 Mac 上的 ShanghaiTech+ 未打包扩展")
     parser.add_argument("--directory", type=Path, default=DEFAULT, help="指定未打包扩展目录，默认使用本脚本所在目录")
     parser.add_argument("--check", action="store_true", help="只检查一次版本，不写入文件")
     args = parser.parse_args()
     root = args.directory.expanduser().absolute()
-    print(f"ELRC 宽屏助手  ·  https://github.com/{REPO}  ·  main\n本地目录 {root}")
+    print(f"ShanghaiTech+  ·  https://github.com/{REPO}  ·  main\n本地目录 {root}")
     if not args.check:
         print("前台自动更新已开启。每 6 小时检查一次，发现兼容的新版本后备份并更新文件。")
         print("按 Ctrl+C 或关闭此窗口即可停止。扩展内的开关仅控制扩展自己的版本检查和重载。")

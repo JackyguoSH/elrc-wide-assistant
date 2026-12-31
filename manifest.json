@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "ELRC 宽屏助手",
-  "version": "2.32.0",
-  "description": "直达上海科技大学的课程与课次，继续观看上次的回放，使用宽屏播放器和逐字稿。",
+  "name": "ShanghaiTech+",
+  "version": "2.36.0",
+  "description": "上海科技大学校园助手，支持 Egate 和 ELRC 自动登录、ELRC 课程直达、宽屏回放与逐字稿批量下载。",
   "permissions": [
     "storage",
     "clipboardWrite",
@@ -16,20 +16,25 @@
       "matches": [
         "https://egate-new.shanghaitech.edu.cn/orange/index.html",
         "https://egate-new.shanghaitech.edu.cn/green/index.html",
+        "https://egate-new.shanghaitech.edu.cn/red/index.html",
+        "https://egate-new.shanghaitech.edu.cn/blue/index.html",
         "https://ids.shanghaitech.edu.cn/authserver/login*"
       ],
       "include_globs": [
         "https://egate-new.shanghaitech.edu.cn/*",
-        "https://ids.shanghaitech.edu.cn/authserver/login?service=https%3A%2F%2Fegate-new.shanghaitech.edu.cn%2Flogin"
+        "https://ids.shanghaitech.edu.cn/authserver/login?service=https%3A%2F%2Fegate-new.shanghaitech.edu.cn%2Flogin",
+        "https://ids.shanghaitech.edu.cn/authserver/login?service=https://elrc.shanghaitech.edu.cn/unifiedlogin/v1/cas/login",
+        "https://ids.shanghaitech.edu.cn/authserver/login?service=https%3A%2F%2Felrc.shanghaitech.edu.cn%2Funifiedlogin%2Fv1%2Fcas%2Flogin"
       ],
       "js": ["egate.js"],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     },
     {
       "matches": [
         "https://elrc.shanghaitech.edu.cn/learn",
         "https://elrc.shanghaitech.edu.cn/learn/",
-        "https://elrc.shanghaitech.edu.cn/learn/?*"
+        "https://elrc.shanghaitech.edu.cn/learn/?*",
+        "https://elrc.shanghaitech.edu.cn/unifiedplatform/*"
       ],
       "css": ["entry.css"],
       "js": ["entry.js"],
@@ -37,8 +42,7 @@
     },
     {
       "matches": [
-        "https://elrc.shanghaitech.edu.cn/learn/course/preview/spoc/*",
-        "https://elrc.shanghaitech.edu.cn/unifiedplatform/*"
+        "https://elrc.shanghaitech.edu.cn/learn/course/preview/spoc/*"
       ],
       "css": ["entry.css", "detail.css"],
       "js": ["detail.js", "entry.js"],
@@ -73,7 +77,7 @@
     }
   ],
   "action": {
-    "default_title": "ELRC 宽屏助手",
+    "default_title": "ShanghaiTech+",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",

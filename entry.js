@@ -152,7 +152,7 @@
       if (e.target.closest?.(classroomSelector)) stop();
     }, {capture: true, signal});
     signal.addEventListener('abort', stop);
-    observer.observe(document.body, {subtree: true, childList: true, characterData: true});
+    observer.observe(document, {subtree: true, childList: true, characterData: true});
     find();
   }
 
@@ -321,7 +321,8 @@
 
   // Keep Ant's original items, focus order and click handlers. The narrow
   // layout already has a drawer controlled by the site.
-  function enhanceLearningNav(signal, compact) {
+  let compact = true; // Keep manual expansion until the next page load.
+  function enhanceLearningNav(signal) {
     const desktop = window.matchMedia('(min-width: 769px)');
     const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
     let side, toggle, queued = false;
@@ -357,7 +358,6 @@
         toggle.append(navIcon('panel'));
         toggle.onclick = () => {
           setCompact(!compact);
-          chrome.storage.local.set({compactLearnNav: compact});
         };
         head.append(element('span', '', '学习空间'), toggle);
         const home = element('a', 'elrc-nav-home');
@@ -388,24 +388,19 @@
       if (desktop.matches && (!side?.isConnected ||
           changes.some(c => c.type === 'attributes' || side.contains(c.target)))) schedule();
     });
-    observer.observe(document.body, {subtree: true, childList: true, characterData: true});
+    observer.observe(document, {subtree: true, childList: true, characterData: true});
     observer.observe(document.documentElement, {attributes: true, attributeFilter: ['data-darkreader-scheme', 'data-theme']});
     desktop.addEventListener('change', schedule, {signal});
     systemDark.addEventListener('change', schedule, {signal});
-    const onChange = (changes, area) => {
-      if (area === 'local' && changes.compactLearnNav) setCompact(!!changes.compactLearnNav.newValue);
-    };
-    chrome.storage.onChanged.addListener(onChange);
     signal.addEventListener('abort', () => {
       observer.disconnect();
-      chrome.storage.onChanged.removeListener(onChange);
       clean();
     });
     render();
   }
 
   function enhanceList(signal) {
-    let records = {}, queued = false;
+    let records = {}, queued = false, loaded = false;
     const observer = new MutationObserver(schedule);
     const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
     const themeAttributes = {attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-darkreader-scheme']};
@@ -457,6 +452,7 @@
           if (pending() === 'courses' || pending() === 'login') mark('');
           const total = list.querySelector('.ant-pagination-total-text')?.textContent.match(/\d+/)?.[0];
           renderHeader(grid, records, titles, total || cards.length);
+          if (loaded) document.documentElement.classList.remove('elrc-list-start');
         } else {
           delete grid.dataset.elrcTheme;
           grid.querySelector('.elrc-shelf')?.remove();
@@ -467,6 +463,7 @@
       if (document.hidden || signal.aborted) return;
       chrome.storage.local.get(null, values => {
         if (signal.aborted || chrome.runtime.lastError) return;
+        loaded = true;
         records = values;
         schedule();
       });
@@ -474,7 +471,8 @@
     // Stylesheets and Dark Reader can change after the course grid is mounted.
     observer.observe(document, {subtree: true, childList: true, characterData: true});
     observer.observe(document.documentElement, themeAttributes);
-    observer.observe(document.body, themeAttributes);
+    if (document.body) observer.observe(document.body, themeAttributes);
+    else document.addEventListener("DOMContentLoaded", () => observer.observe(document.body, themeAttributes), {once:true, signal});
     systemDark.addEventListener('change', schedule, {signal});
     document.addEventListener('visibilitychange', refresh, {signal});
     signal.addEventListener('abort', () => {
@@ -498,15 +496,31 @@
     controller?.abort();
     controller = new AbortController();
     const {signal} = controller;
-    chrome.storage.local.get({enabled: true, quickCourses: true, compactLearnNav: false}, ({enabled, quickCourses, compactLearnNav}) => {
-      if (signal.aborted || chrome.runtime.lastError || !enabled) return;
+    const root = document.documentElement;
+    if (platform && onList()) {
+      root.classList.add('elrc-list-start');
+      const release = () => root.classList.remove('elrc-list-start');
+      const timeout = setTimeout(release, 1800);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timeout);
+        release();
+        root.classList.remove('elrc-list-page');
+      }, {once:true});
+    }
+    chrome.storage.local.get({enabled: true, quickCourses: true}, ({enabled, quickCourses}) => {
+      if (signal.aborted) return;
+      if (chrome.runtime.lastError || !enabled) {
+        controller.abort();
+        return;
+      }
+      if (platform && onList()) root.classList.add('elrc-list-page');
       document.addEventListener('click', event => {
         const item = event.target.closest?.('a,button,li,[role="menuitem"]');
         if (item && /^(退出登录|安全退出|注销登录)$/.test(item.textContent.trim())) mark('logout');
       }, {capture: true, signal});
       if (home) watchHome(signal, quickCourses);
       else if (platform) {
-        if (location.hash.startsWith('#/learn/')) enhanceLearningNav(signal, compactLearnNav);
+        if (location.hash.startsWith('#/learn/')) enhanceLearningNav(signal);
         if (onList()) enhanceList(signal);
         else if (pending() === 'login' && !page.search && /^(#\/?)?$/.test(location.hash)) {
           mark('courses');

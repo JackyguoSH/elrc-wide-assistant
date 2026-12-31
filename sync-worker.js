@@ -52,7 +52,7 @@ function lessonFile(format, index, dates, key) {
 const validSlot = key => typeof key === 'string' && /^\d{1,3}\|周[一二三四五六日]\|\d{1,2}(?:-\d{1,2})?$/.test(key);
 let exporting = false, lookingUp = false;
 async function checkExport() {
-  if (!(await chrome.storage.local.get({enabled:true})).enabled) throw Error('宽屏助手已暂停');
+  if (!(await chrome.storage.local.get({enabled:true})).enabled) throw Error('ShanghaiTech+ 已暂停');
 }
 async function collect(course, check, send, port, tabId) {
   await check();

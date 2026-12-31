@@ -25,7 +25,8 @@
     if (!response.ok) throw Error('HTTP ' + response.status);
     const manifest = await response.json();
     const version = manifest?.version;
-    if (manifest?.manifest_version !== 3 || manifest.name !== current.name ||
+    if (manifest?.manifest_version !== 3 || (manifest.name !== current.name &&
+        !(current.name === 'ShanghaiTech+' && manifest.name === 'ELRC 宽屏助手')) ||
         typeof version !== 'string' || !/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){0,3}$/.test(version) ||
         version.split('.').some(n => Number(n) > 65535) || !/[1-9]/.test(version)) {
       throw Error('Invalid extension manifest');

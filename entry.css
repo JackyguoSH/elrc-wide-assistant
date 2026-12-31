@@ -94,7 +94,7 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   border-right: 1px solid var(--elrc-line) !important;
   overflow: hidden auto;
   scrollbar-width: thin;
-  transition: none;
+  transition: none !important;
   font: 500 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   & > * { flex: none; }
   & .elrc-nav-head {
@@ -374,14 +374,16 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
 }
 .elrc-course-list .cd_course_pagination:empty { display: none; }
 .elrc-course-list .cd_course_pagination { flex: none; }
-.learn_course_container .stu_course_list .stu_list_container .elrc-course-grid {
+.learn_course_container .stu_course_list .stu_list_container .stu_course_info_wrapper.elrc-course-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 216px), 1fr));
   grid-auto-rows: max-content;
   align-content: start;
   gap: 18px !important;
   margin: 0 !important;
-  padding: 22px 0 26px !important;
+  box-sizing: border-box;
+  padding: 18px 16px 26px 0 !important;
+  scrollbar-gutter: stable;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--elrc-line-hover) transparent;
@@ -690,3 +692,25 @@ html[data-darkreader-scheme="dark"] .elrc-course-grid[data-elrc-theme="dark"] {
   text-decoration: none;
 }
 .elrc-entry-retry button { background: #fff2; border: none; border-radius: 50%; width: 30px; height: 30px; font-size: 18px; cursor: pointer; }
+
+/* Keep the native controls measurable while the first class list is prepared. */
+.elrc-list-start .learn_course_container {
+  visibility: hidden !important;
+}
+@media (min-width: 769px) {
+  .elrc-list-start .uf-learn-layout-content > .uf-learn-left-part.expand_on:not(.elrc-learn-nav) {
+    visibility: hidden !important;
+    width: 69px !important;
+  }
+}
+:is(.elrc-list-start, .elrc-list-page) .learn_course_container
+:is(.ant-tabs-content, .ant-tabs-tabpane, .ant-tabs-ink-bar, .stu_course_filter, .ant-input-affix-wrapper) {
+  transition: none !important;
+  animation: none !important;
+}
+.elrc-list-start .uf-learn-layout-content > :is(.uf-learn-left-part, .uf-learn-right-part) {
+  transition: none !important;
+}
+.elrc-list-page .learn_course_container .ant-tabs-tabpane-inactive {
+  visibility: hidden !important;
+}
